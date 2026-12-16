@@ -1,0 +1,1778 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>PhysioSonoSim — gestes guidés</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Disposition : application sur un seul écran. Haut = mannequin 3D + moniteur côte à côte (empilés sur téléphone),
+   bas = console à onglets façon pupitre d'échographe. Thème unique sombre, comme une salle d'écho. */
+:root {
+  color-scheme: dark;
+  --bg: #0d1116; --panel: #151b23; --panel2: #1c242f; --line: #2b3644;
+  --fg: #e7ecf3; --mute: #8d9aad; --accent: #f0a43c; --accent-ink: #1a1206;
+  --probe: #3fd0c0; --good: #5fcb8e; --bad: #f07070;
+  --sans: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 14px; line-height: 1.4; overflow: hidden; }
+* { box-sizing: border-box; }
+button, select, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#app { height: 100%; display: flex; flex-direction: column; padding-left: max(0px, env(safe-area-inset-left, 0px)); padding-right: max(0px, env(safe-area-inset-right, 0px)); }
+
+header.bar { display: flex; align-items: center; gap: 10px; padding-block: 7px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); background: var(--panel); border-bottom: 1px solid var(--line); flex: none; min-width: 0; }
+.brand { font-weight: 600; letter-spacing: .02em; white-space: nowrap; display: flex; align-items: baseline; gap: 6px; }
+.brand b { color: var(--accent); font-weight: 600; }
+.brand small { font-family: var(--mono); font-size: 10px; color: var(--mute); }
+.bar select { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; min-width: 0; max-width: 46vw; }
+.bar .sp { flex: 1; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; flex: none; }
+.seg button { background: transparent; border: 0; padding: 5px 9px; color: var(--mute); font-size: 12px; }
+.seg button.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.modes { display: flex; gap: 4px; overflow-x: auto; padding-block: 6px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); background: var(--panel); border-bottom: 1px solid var(--line); flex: none; scrollbar-width: none; }
+.modes button { background: transparent; border: 1px solid transparent; border-radius: 999px; padding: 4px 12px; color: var(--mute); white-space: nowrap; font-size: 13px; }
+.modes button.on { color: var(--fg); border-color: var(--accent); background: rgba(240,164,60,.12); }
+
+.stage { flex: 1 1 58%; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); }
+.view { position: relative; background: #05070a; min-width: 0; min-height: 0; overflow: hidden; }
+#v3d canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+#vus { display: flex; align-items: center; justify-content: center; background: #000; }
+#usbox { position: relative; touch-action: none; }
+#usbox canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#us { image-rendering: auto; }
+.hud { position: absolute; font-family: var(--mono); font-size: 10.5px; color: #cfd8e3; text-shadow: 0 1px 2px #000; pointer-events: none; line-height: 1.35; }
+.hud.tl { top: 6px; left: 8px; } .hud.tr { top: 6px; right: 8px; text-align: right; }
+.hud.bl { bottom: 6px; left: 8px; }
+.hud b { color: var(--accent); font-weight: 500; }
+.tools { position: absolute; display: flex; gap: 4px; flex-wrap: wrap; }
+.tools.b { bottom: 6px; right: 6px; justify-content: flex-end; max-width: 80%; }
+.tools.t { top: 6px; right: 6px; }
+.tools.l { bottom: 6px; left: 6px; flex-direction: column; }
+.chip { background: rgba(21,27,35,.82); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font-size: 11.5px; color: var(--fg); backdrop-filter: blur(4px); }
+.chip.on { border-color: var(--accent); color: var(--accent); }
+#marker { position: absolute; top: 6px; left: 6px; width: 46px; height: 70px; opacity: .9; pointer-events: none; }
+#axes { position: absolute; top: 8px; left: 58px; font-family: var(--mono); font-size: 10px; color: var(--mute); pointer-events: none; }
+#toast { position: absolute; left: 50%; bottom: 40px; transform: translateX(-50%); background: rgba(13,17,22,.92); border: 1px solid var(--accent); color: var(--fg); padding: 6px 12px; border-radius: 8px; font-size: 12.5px; max-width: 90%; text-align: center; pointer-events: none; z-index: 3; }
+
+.console { flex: 1 1 42%; min-height: 0; display: flex; flex-direction: column; background: var(--panel); border-top: 1px solid var(--line); }
+.tabs { display: flex; overflow-x: auto; border-bottom: 1px solid var(--line); flex: none; scrollbar-width: none; padding-left: max(8px, env(safe-area-inset-left, 0px)); padding-right: max(8px, env(safe-area-inset-right, 0px)); }
+.tabs button { background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 8px 12px; color: var(--mute); white-space: nowrap; font-size: 13px; }
+.tabs button.on { color: var(--fg); border-bottom-color: var(--accent); }
+.panel { flex: 1; min-height: 0; overflow-y: auto; padding-block: 10px 16px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px 22px; align-items: center; }
+.ctl { display: grid; grid-template-columns: 104px 1fr 52px; align-items: center; gap: 8px; min-width: 0; }
+.ctl label { color: var(--mute); font-size: 12.5px; }
+.ctl output { font-family: var(--mono); font-size: 12px; text-align: right; color: var(--accent); font-variant-numeric: tabular-nums; }
+input[type=range] { width: 100%; accent-color: var(--accent); min-width: 0; height: 22px; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-block: 8px; }
+.btn { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 6px 11px; font-size: 12.5px; }
+.btn:hover { border-color: var(--mute); }
+.btn.pri { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+.btn.on { border-color: var(--accent); color: var(--accent); }
+.btn:disabled { opacity: .45; cursor: default; }
+.panel select, .panel input[type=text] { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; max-width: 100%; }
+.tgc { display: flex; gap: 6px; align-items: center; }
+.tgc input { writing-mode: vertical-lr; direction: rtl; width: 22px; height: 70px; }
+h3 { font-size: 14px; margin: 0 0 4px; font-weight: 600; text-wrap: balance; }
+h4 { font-size: 11px; margin: 12px 0 4px; font-weight: 600; color: var(--mute); text-transform: uppercase; letter-spacing: .08em; }
+p { margin: 4px 0 8px; max-width: 68ch; }
+.mute { color: var(--mute); } .small { font-size: 12px; }
+.tagrow { display: flex; flex-wrap: wrap; gap: 5px; margin-block: 6px; }
+.tag { border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; font-size: 12px; background: transparent; color: var(--fg); }
+.tag.hl { border-color: var(--accent); color: var(--accent); }
+.badge { display: inline-block; font-family: var(--mono); font-size: 10px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--bad); color: var(--bad); vertical-align: middle; margin-left: 6px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.card { text-align: left; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; color: var(--fg); min-width: 0; }
+.card.on { border-color: var(--accent); }
+.card b { display: block; font-weight: 600; font-size: 13px; }
+.card span { color: var(--mute); font-size: 12px; }
+ul.check { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 3px; }
+ul.check li { display: flex; gap: 8px; align-items: baseline; font-size: 13px; color: var(--mute); }
+ul.check li::before { content: "○"; font-family: var(--mono); }
+ul.check li.ok { color: var(--fg); } ul.check li.ok::before { content: "●"; color: var(--good); }
+ul.check li.ko { color: var(--bad); } ul.check li.ko::before { content: "✕"; color: var(--bad); }
+.meter { height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden; border: 1px solid var(--line); max-width: 360px; }
+.meter i { display: block; height: 100%; background: var(--accent); width: 0; }
+.meter.ok i { background: var(--good); }
+.result { border: 1px solid var(--line); border-left: 3px solid var(--accent); padding: 8px 12px; border-radius: 4px; background: var(--panel2); margin-block: 8px; max-width: 68ch; }
+.result.ok { border-left-color: var(--good); } .result.ko { border-left-color: var(--bad); }
+.result .big { font-family: var(--mono); font-size: 22px; }
+table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); }
+th { color: var(--mute); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.tw { overflow-x: auto; }
+td input[type=text] { width: 90px; padding: 3px 6px; }
+.qopts { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 6px; max-width: 640px; }
+.qopts button { text-align: left; }
+.qopts .good { border-color: var(--good); color: var(--good); } .qopts .bad { border-color: var(--bad); color: var(--bad); }
+.imgs { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+.imgs figure { margin: 0; background: #000; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.imgs img { display: block; width: 100%; aspect-ratio: 4/3; object-fit: cover; }
+.imgs figcaption { padding: 4px 6px; font-size: 11px; color: var(--mute); display: flex; justify-content: space-between; gap: 4px; align-items: center; }
+.imgs figcaption button { background: none; border: 0; color: var(--bad); font-size: 11px; padding: 0; }
+a { color: var(--accent); }
+#splash { position: fixed; inset: 0; background: rgba(5,7,10,.86); display: flex; align-items: center; justify-content: center; z-index: 20; padding: 16px; }
+#splash .box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px 22px; max-width: 520px; }
+#splash h2 { margin: 0 0 8px; font-size: 18px; }
+#big { position: fixed; inset: 0; background: rgba(5,7,10,.94); z-index: 19; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; }
+#big img { max-width: 100%; max-height: 80%; object-fit: contain; }
+
+@media (max-width: 760px) {
+  .stage { grid-template-columns: 1fr; grid-template-rows: 40% 60%; flex-basis: 60%; }
+  .console { flex-basis: 40%; }
+  .brand small { display: none; }
+  .ctl { grid-template-columns: 92px 1fr 48px; }
+  .stage.max3d { grid-template-rows: 62% 38%; } .stage.maxus { grid-template-rows: 22% 78%; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style></head><body>
+<div id="app">
+  <header class="bar">
+    <div class="brand">Physio<b>Sono</b>Sim <small>v0.1</small></div>
+    <select id="scene" aria-label="Région"></select>
+    <span class="sp"></span>
+    <div class="seg" id="lang"><button data-v="fr">FR</button><button data-v="en">EN</button></div>
+  </header>
+  <nav class="modes" id="modes"></nav>
+  <main class="stage" id="stage">
+    <section class="view" id="v3d">
+      <canvas id="c3d"></canvas>
+      <svg id="marker" viewBox="0 0 80 120" aria-hidden="true"></svg>
+      <div id="axes"></div>
+      <div class="tools l"><button class="chip" id="b1f"></button><button class="chip" id="bcam"></button><button class="chip" id="bskin"></button></div>
+      <div class="tools b"><button class="chip" id="bmax3d">⤢</button></div>
+    </section>
+    <section class="view" id="vus">
+      <div id="usbox"><canvas id="us" width="320" height="400"></canvas><canvas id="ov"></canvas></div>
+      <div class="hud tl" id="hudl"></div>
+      <div class="hud tr" id="hudr"></div>
+      <div class="tools b" id="ustools"></div>
+      <div id="toast" hidden></div>
+    </section>
+  </main>
+  <section class="console">
+    <nav class="tabs" id="tabs"></nav>
+    <div class="panel" id="panel"></div>
+  </section>
+</div>
+<div id="splash" hidden><div class="box"><h2 id="sp_t"></h2><p id="sp_p"></p><p class="mute small" id="sp_n"></p><div class="row"><button class="btn pri" id="sp_ok"></button></div></div></div>
+<div id="big" hidden><img id="bigimg" alt=""><div class="row"><span id="bigcap" class="mute"></span><button class="btn" id="bigx"></button></div></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+/* PhysioSonoSim — données anatomiques et cliniques.
+   TOUT le contenu clinique est ici, séparé du moteur, pour pouvoir le corriger sans toucher au code.
+   Repère de chaque scène (mm) : y = profondeur depuis le sommet de la peau, z = grand axe du membre (+ = distal),
+   x = axe transversal. La peau est un cylindre elliptique (rx, ry) d'axe z.
+   Primitives (ordre = priorité, la première qui contient le point gagne) :
+     lay : couche concentrique sous la peau  d:[profondeur min, max]
+     ell : ellipsoïde  c:[x,y,z] r:[rx,ry,rz]  rot: degrés autour de z
+     cap : tube le long d'une ligne brisée  pts:[[x,y,z]...] r  sx/sy/sz = aplatissement
+   t = tissu (texture échographique), f = direction des fibres (anisotropie), when = seulement si pathologie active,
+   alt = paramètres remplacés quand une pathologie est active.
+   validated:false = contenu à valider cliniquement. */
+(function (root) {
+  var NAMES = {
+    skin: ['Peau', 'Skin'], fat: ['Tissu sous-cutané', 'Subcutaneous fat'], bg: ['Tissu conjonctif', 'Connective tissue'],
+    deltoid: ['Deltoïde', 'Deltoid'], acromion: ['Acromion', 'Acromion'], sasd: ['Bourse sous-acromio-deltoïdienne', 'Subacromial-subdeltoid bursa'],
+    ssp: ['Tendon supra-épineux', 'Supraspinatus tendon'], hh: ['Tête humérale', 'Humeral head'], gt: ['Tubercule majeur', 'Greater tuberosity'],
+    lt: ['Tubercule mineur', 'Lesser tuberosity'], hshaft: ['Diaphyse humérale', 'Humeral shaft'], hcart: ['Cartilage hyalin', 'Hyaline cartilage'],
+    lhb: ['Tendon du long biceps', 'Long head of biceps tendon'], aca: ['Artère circonflexe antérieure (branche)', 'Anterior circumflex artery (branch)'],
+    lhbeff: ['Épanchement de la gaine', 'Sheath effusion'], tear: ['Rupture (défect liquidien)', 'Tear (fluid defect)'], calcif: ['Calcification', 'Calcification'],
+    retin: ['Rétinaculum des fléchisseurs', 'Flexor retinaculum'], median: ['Nerf médian', 'Median nerve'], median2: ['Nerf médian (2e faisceau)', 'Median nerve (2nd bundle)'],
+    pma: ['Artère médiane persistante', 'Persistent median artery'], fpl: ['Long fléchisseur du pouce', 'Flexor pollicis longus'],
+    fds: ['Fléchisseur superficiel des doigts', 'Flexor digitorum superficialis'], fdp: ['Fléchisseur profond des doigts', 'Flexor digitorum profundus'],
+    fcr: ['Fléchisseur radial du carpe', 'Flexor carpi radialis'], fcu: ['Fléchisseur ulnaire du carpe', 'Flexor carpi ulnaris'],
+    ulnarA: ['Artère ulnaire', 'Ulnar artery'], ulnarN: ['Nerf ulnaire', 'Ulnar nerve'], radialA: ['Artère radiale', 'Radial artery'],
+    pisiform: ['Pisiforme', 'Pisiform'], scaphoid: ['Scaphoïde', 'Scaphoid'], carpus: ['Lunatum / capitatum', 'Lunate / capitate'],
+    radius: ['Radius', 'Radius'], ulna: ['Ulna', 'Ulna'],
+    lepi: ['Épicondyle latéral', 'Lateral epicondyle'], capit: ['Capitulum', 'Capitellum'], rhead: ['Tête radiale', 'Radial head'],
+    cet: ['Tendon commun des extenseurs', 'Common extensor tendon'], rcl: ['Ligament collatéral radial', 'Radial collateral ligament'],
+    extm: ['Muscles extenseurs', 'Extensor muscles'], fringe: ['Frange synoviale', 'Synovial fringe'], tendinosis: ['Tendinose', 'Tendinosis'],
+    hyper: ['Hyperhémie (néovaisseaux)', 'Hyperaemia (neovessels)'], enthes: ['Enthésophyte', 'Enthesophyte'],
+    patella: ['Patella', 'Patella'], femur: ['Fémur', 'Femur'], trochlea: ['Trochlée fémorale', 'Femoral trochlea'], qt: ['Tendon quadricipital', 'Quadriceps tendon'],
+    spfat: ['Coussinet graisseux suprapatellaire', 'Suprapatellar fat pad'], pffat: ['Graisse préfémorale', 'Prefemoral fat pad'],
+    sprecess: ['Récessus suprapatellaire', 'Suprapatellar recess'], vmed: ['Vaste médial', 'Vastus medialis'], vlat: ['Vaste latéral', 'Vastus lateralis'],
+    vint: ['Vaste intermédiaire', 'Vastus intermedius'], synov: ['Synoviale épaissie', 'Synovial hypertrophy'],
+    achilles: ['Tendon d\'Achille', 'Achilles tendon'], calcaneus: ['Calcanéus', 'Calcaneus'], rcb: ['Bourse rétro-calcanéenne', 'Retrocalcaneal bursa'],
+    kager: ['Graisse de Kager', 'Kager\'s fat pad'], fhl: ['Long fléchisseur de l\'hallux', 'Flexor hallucis longus'], tibia: ['Tibia', 'Tibia'],
+    soleus: ['Soléaire', 'Soleus'], sural: ['Nerf sural', 'Sural nerve'], ssv: ['Petite veine saphène', 'Small saphenous vein'],
+    br: ['Brachioradial', 'Brachioradialis'], pt: ['Rond pronateur', 'Pronator teres'], pl: ['Long palmaire', 'Palmaris longus'],
+    ecr: ['Extenseurs radiaux du carpe', 'Extensor carpi radialis'], extcomp: ['Loge des extenseurs', 'Extensor compartment'],
+    srn: ['Nerf radial superficiel', 'Superficial radial nerve'], aia: ['Artère interosseuse antérieure', 'Anterior interosseous artery'],
+    iom: ['Membrane interosseuse', 'Interosseous membrane'],
+    gm: ['Gastrocnémien médial', 'Medial gastrocnemius'], gl: ['Gastrocnémien latéral', 'Lateral gastrocnemius'],
+    tp: ['Tibial postérieur', 'Tibialis posterior'], fdl: ['Long fléchisseur des orteils', 'Flexor digitorum longus'],
+    tibialN: ['Nerf tibial', 'Tibial nerve'], pta: ['Artère tibiale postérieure', 'Posterior tibial artery'], ptv: ['Veines tibiales postérieures', 'Posterior tibial veins'],
+    peroA: ['Artère fibulaire', 'Peroneal artery'], fibula: ['Fibula', 'Fibula'], antcomp: ['Loge antérieure', 'Anterior compartment'],
+    inject: ['Injectat', 'Injectate']
+  };
+
+  var Z = function (x, y, a, b) { return [[x, y, a], [x, y, b]]; };
+
+  var SCENES = [
+  /* ───────────────────────── ÉPAULE ───────────────────────── */
+  { id: 'shoulder', name: ['Épaule (face latérale)', 'Shoulder (lateral)'], marker: [38, 22],
+    rx: 55, ry: 55, L: 130, bg: 'conn',
+    axes: { xp: ['antérieur', 'anterior'], xm: ['postérieur', 'posterior'], zp: ['distal', 'distal'], zm: ['proximal', 'proximal'] },
+    motion: { name: ['Rotation interne ↔ externe', 'Internal ↔ external rotation'] },
+    prims: [
+      { id: 'skin', t: 'skin', k: 'lay', d: [0, 2] },
+      { id: 'fat', t: 'fat', k: 'lay', d: [2, 6] },
+      { id: 'aca', t: 'artery', k: 'cap', pts: [[13.6, 35.6, 5], [13.6, 36.6, 60]], r: 0.7, flow: 1 },
+      { id: 'lhb', t: 'tendon', k: 'cap', pts: [[10.5, 36, -2], [10.2, 37, 15], [10.5, 38, 62]], r: 2.3, mv: [1.2, 0, 0] },
+      { id: 'lhbeff', t: 'fluid', k: 'cap', pts: [[10.5, 36, -2], [10.2, 37, 15], [10.5, 38, 62]], r: 3.7, when: 'lhbeff' },
+      { id: 'sasd', t: 'bursa', k: 'shl', c: [0, 48, -8], r0: 31.9, r1: 33.0, xr: [-22, 22], zr: [-30, 24],
+        alt: { bursitis: { r1: 36.2, t: 'fluid' } } },
+      { id: 'calcif', t: 'calc', k: 'ell', c: [0, 19.2, -5], r: [4.5, 1.7, 4], when: 'calc' },
+      { id: 'tear', t: 'fluid', k: 'ell', c: [0, 23.6, 4.5], r: [5, 1.6, 3.2], when: 'ptt' },
+      { id: 'tear', t: 'fluid', k: 'ell', c: [0, 21.3, 2.5], r: [9, 4.2, 6.5], when: 'ftt' },
+      { id: 'acromion', t: 'bone', k: 'ell', c: [0, 13, -46], r: [26, 7, 13] },
+      { id: 'gt', t: 'bone', k: 'ell', c: [-3, 37, 16], r: [11, 10, 13] },
+      { id: 'lt', t: 'bone', k: 'ell', c: [20, 43, 14], r: [7, 7, 12] },
+      { id: 'ssp', t: 'tendon', k: 'shl', c: [0, 48, -8], r0: 25.4, r1: 31.9, xr: [-17, 17], zr: [-40, 16] },
+      { id: 'hh', t: 'bone', k: 'ell', c: [0, 48, -8], r: [24, 24, 24] },
+      { id: 'hshaft', t: 'bone', k: 'cap', pts: [[0, 50, 15], [0, 50, 70]], r: 14 },
+      { id: 'hcart', t: 'cart', k: 'ell', c: [0, 48, -8], r: [25.4, 25.4, 25.4] },
+      { id: 'deltoid', t: 'muscle', k: 'lay', d: [6, 31], f: [0, 0.28, 1] }
+    ],
+    pathos: [
+      { id: 'bursitis', name: ['Bursite sous-acromiale', 'Subacromial bursitis'] },
+      { id: 'ptt', name: ['Rupture partielle (face articulaire)', 'Partial tear (articular side)'] },
+      { id: 'ftt', name: ['Rupture transfixiante', 'Full-thickness tear'] },
+      { id: 'calc', name: ['Tendinopathie calcifiante', 'Calcific tendinopathy'] },
+      { id: 'lhbeff', name: ['Épanchement de la gaine du biceps', 'Biceps sheath effusion'] }
+    ],
+    views: [
+      { id: 'sspL', name: ['Supra-épineux — grand axe', 'Supraspinatus — long axis'], pose: { a: 0, z: -2, rot: 90 }, depth: 35, probe: 'lin',
+        see: ['deltoid', 'sasd', 'ssp', 'hcart', 'hh', 'gt', 'acromion'],
+        txt: ['Sonde dans l\'axe du tendon. Repères : bec de perroquet du tendon s\'insérant sur le tubercule majeur, bourse = fine ligne hypoéchogène entre deltoïde et tendon, cartilage anéchogène sur la tête.',
+              'Probe along the tendon. Landmarks: bird\'s-beak tendon inserting on the greater tuberosity, bursa = thin hypoechoic line between deltoid and tendon, anechoic cartilage over the head.'] },
+      { id: 'sspS', name: ['Supra-épineux — petit axe', 'Supraspinatus — short axis'], pose: { a: 0, z: -6, rot: 0 }, depth: 35, probe: 'lin',
+        see: ['deltoid', 'sasd', 'ssp', 'hcart', 'hh'],
+        txt: ['Aspect en « pneu sur la jante » : tendon d\'épaisseur régulière sur la convexité de la tête.', '"Tyre on a wheel": tendon of even thickness over the convex head.'] },
+      { id: 'lhbS', name: ['Long biceps — petit axe', 'Long head of biceps — short axis'], pose: { a: 29.5, z: 30, rot: 0 }, depth: 45, probe: 'lin',
+        see: ['deltoid', 'lhb', 'aca', 'gt', 'lt'],
+        txt: ['Tendon ovalaire hyperéchogène dans la gouttière. Basculer la sonde : le tendon devient noir (anisotropie), à ne pas confondre avec une rupture.',
+              'Oval hyperechoic tendon in the groove. Tilt the probe: the tendon turns black (anisotropy) — do not mistake it for a tear.'] }
+    ],
+    targets: [
+      { id: 'sasd', validated: false, name: ['Infiltration de la bourse sous-acromio-deltoïdienne', 'Subacromial-subdeltoid bursa injection'], view: 'sspL',
+        needle: { mode: 'in', side: 1, dist: 8, angle: 28 }, ok: ['sasd'], avoid: ['ssp'],
+        txt: ['Abord latéral dans le plan, sonde dans le grand axe du supra-épineux. La pointe doit se trouver entre le deltoïde et le tendon ; l\'injectat s\'étale en nappe sans résistance.',
+              'Lateral in-plane approach, probe along the supraspinatus. The tip must lie between deltoid and tendon; injectate spreads as a sheet without resistance.'],
+        pit: ['Injection intratendineuse (résistance, pas d\'étalement). Pointe trop superficielle dans le deltoïde.', 'Intratendinous injection (resistance, no spread). Tip too superficial in the deltoid.'] },
+      { id: 'lhbsheath', validated: false, name: ['Infiltration de la gaine du long biceps', 'Biceps tendon sheath injection'], view: 'lhbS',
+        needle: { mode: 'in', side: -1, dist: 4, angle: 57 }, zone: { c: [8.2, 35.6], r: 1.7 }, avoid: ['lhb', 'aca'],
+        txt: ['Petit axe dans la gouttière, abord latéral dans le plan. Viser le bord du tendon, dans la gaine, pas le tendon. Repérer la branche de l\'artère circonflexe antérieure au Doppler.',
+              'Short axis in the groove, lateral in-plane approach. Aim for the edge of the tendon inside the sheath, not the tendon. Find the anterior circumflex branch with Doppler.'],
+        pit: ['Injection intratendineuse. Ponction de l\'artère circonflexe antérieure.', 'Intratendinous injection. Puncture of the anterior circumflex artery.'] }
+    ] },
+
+  /* ───────────────────────── CANAL CARPIEN ───────────────────────── */
+  { id: 'carpal', name: ['Poignet — canal carpien', 'Wrist — carpal tunnel'], marker: [22, 52],
+    rx: 30, ry: 19, L: 70, bg: 'conn',
+    axes: { xp: ['ulnaire', 'ulnar'], xm: ['radial', 'radial'], zp: ['distal', 'distal'], zm: ['proximal', 'proximal'] },
+    motion: { name: ['Flexion des doigts', 'Finger flexion'] },
+    prims: [
+      { id: 'skin', t: 'skin', k: 'lay', d: [0, 1.2] },
+      { id: 'fat', t: 'fat', k: 'lay', d: [1.2, 2.6] },
+      { id: 'retin', t: 'lig', k: 'cap', pts: [[-13, 4.5, 5], [0, 3.7, 5], [11.5, 4.5, 5]], r: 0.5, sz: 34 },
+      { id: 'pma', t: 'artery', k: 'cap', pts: Z(-3, 5.7, -35, 35), r: 0.6, when: 'bifid', flow: 1 },
+      { id: 'median', t: 'nerve', k: 'cap', pts: Z(-3, 5.7, -35, 35), r: 1.25, sx: 1.9,
+        alt: { cts: { r: 1.85, sx: 1.75, dark: 0.45 }, bifid: { pts: Z(-5.1, 5.7, -35, 35), r: 1.1, sx: 1.2 } } },
+      { id: 'median2', t: 'nerve', k: 'cap', pts: Z(-0.8, 5.7, -35, 35), r: 1.1, sx: 1.2, when: 'bifid' },
+      { id: 'ulnarA', t: 'artery', k: 'cap', pts: Z(13.6, 5.3, -35, 35), r: 1.1, flow: 1 },
+      { id: 'ulnarN', t: 'nerve', k: 'cap', pts: Z(15.9, 6.0, -35, 35), r: 1.05 },
+      { id: 'radialA', t: 'artery', k: 'cap', pts: Z(-18.5, 6.6, -35, 35), r: 1.1, flow: 1 },
+      { id: 'fcr', t: 'tendon', k: 'cap', pts: Z(-13.3, 6.2, -35, 35), r: 1.45, slide: 1 },
+      { id: 'fpl', t: 'tendon', k: 'cap', pts: Z(-8.2, 8.1, -35, 35), r: 1.6, slide: 1 },
+      { id: 'fds', t: 'tendon', k: 'cap', pts: Z(0.8, 8.2, -35, 35), r: 1.5, sx: 1.15, slide: 1 },
+      { id: 'fds', t: 'tendon', k: 'cap', pts: Z(4.6, 7.9, -35, 35), r: 1.5, sx: 1.15, slide: 1 },
+      { id: 'fds', t: 'tendon', k: 'cap', pts: Z(-2.4, 10.3, -35, 35), r: 1.45, sx: 1.15, slide: 1 },
+      { id: 'fds', t: 'tendon', k: 'cap', pts: Z(7.6, 10.2, -35, 35), r: 1.4, sx: 1.15, slide: 1 },
+      { id: 'fdp', t: 'tendon', k: 'cap', pts: Z(-4.4, 13.2, -35, 35), r: 1.5, sx: 1.15, slide: 1 },
+      { id: 'fdp', t: 'tendon', k: 'cap', pts: Z(-0.8, 13.4, -35, 35), r: 1.5, sx: 1.15, slide: 1 },
+      { id: 'fdp', t: 'tendon', k: 'cap', pts: Z(2.9, 13.4, -35, 35), r: 1.5, sx: 1.15, slide: 1 },
+      { id: 'fdp', t: 'tendon', k: 'cap', pts: Z(6.5, 13.1, -35, 35), r: 1.5, sx: 1.15, slide: 1 },
+      { id: 'pisiform', t: 'bone', k: 'ell', c: [17.5, 10.5, 6], r: [5, 4.3, 6.5] },
+      { id: 'scaphoid', t: 'bone', k: 'ell', c: [-15.5, 12.4, 6], r: [6, 4.8, 8] },
+      { id: 'carpus', t: 'bone', k: 'ell', c: [0, 21.5, 6], r: [17, 6.5, 14] },
+      { id: 'radius', t: 'bone', k: 'ell', c: [-5, 22.5, -25], r: [17, 7, 16] },
+      { id: 'ulna', t: 'bone', k: 'ell', c: [15, 20, -25], r: [7, 6, 12] }
+    ],
+    pathos: [
+      { id: 'cts', name: ['Syndrome du canal carpien (nerf élargi)', 'Carpal tunnel syndrome (enlarged nerve)'] },
+      { id: 'bifid', name: ['Variante : nerf bifide + artère médiane', 'Variant: bifid nerve + median artery'] }
+    ],
+    views: [
+      { id: 'ctS', name: ['Entrée du canal — petit axe', 'Tunnel inlet — short axis'], pose: { a: 0, z: 5, rot: 0 }, depth: 25, probe: 'lin',
+        see: ['retin', 'median', 'fds', 'fdp', 'fpl', 'ulnarA', 'ulnarN', 'pisiform', 'scaphoid'],
+        txt: ['Niveau pisiforme–scaphoïde. Nerf médian = ovale fasciculaire (nid d\'abeille) sous le rétinaculum. Mesurer l\'aire de section au tracé : normal < 10 mm² (seuil selon les laboratoires).',
+              'Pisiform–scaphoid level. Median nerve = fascicular (honeycomb) oval under the retinaculum. Trace the cross-sectional area: normal < 10 mm² (cut-off varies by lab).'] },
+      { id: 'ctL', name: ['Nerf médian — grand axe', 'Median nerve — long axis'], pose: { a: -5.5, z: 0, rot: 90 }, depth: 25, probe: 'lin',
+        see: ['median', 'retin', 'fds', 'carpus', 'radius'],
+        txt: ['Bandes parallèles hypo/hyperéchogènes (fascicules). Chercher l\'encoche sous le rétinaculum et le renflement proximal.',
+              'Parallel hypo/hyperechoic bands (fascicles). Look for the notch under the retinaculum and proximal swelling.'] }
+    ],
+    targets: [
+      { id: 'cthydro', validated: false, name: ['Infiltration du canal carpien (abord ulnaire)', 'Carpal tunnel injection (ulnar approach)'], view: 'ctS',
+        needle: { mode: 'in', side: 1, dist: 4, angle: 15 }, zone: { c: [0.2, 5.6], r: 1.3 }, avoid: ['median', 'median2', 'ulnarA', 'ulnarN', 'pma'],
+        txt: ['Petit axe, aiguille dans le plan depuis le bord ulnaire, passant au-dessus de l\'artère et du nerf ulnaires. Déposer contre le bord ulnaire du nerf médian, sous le rétinaculum.',
+              'Short axis, in-plane needle from the ulnar side, passing above the ulnar artery and nerve. Deposit against the ulnar edge of the median nerve, under the retinaculum.'],
+        pit: ['Injection intraneurale. Ponction de l\'artère ulnaire. Artère médiane persistante non repérée : toujours passer le Doppler.', 'Intraneural injection. Ulnar artery puncture. Missed persistent median artery: always check with Doppler.'] }
+    ] },
+
+  /* ───────────────────────── COUDE LATÉRAL ───────────────────────── */
+  { id: 'elbow', name: ['Coude latéral — extenseurs', 'Lateral elbow — extensors'], marker: [24, 38],
+    rx: 38, ry: 34, L: 100, bg: 'conn',
+    axes: { xp: ['antérieur', 'anterior'], xm: ['postérieur', 'posterior'], zp: ['distal', 'distal'], zm: ['proximal', 'proximal'] },
+    prims: [
+      { id: 'skin', t: 'skin', k: 'lay', d: [0, 1.5] },
+      { id: 'fat', t: 'fat', k: 'lay', d: [1.5, 3.4] },
+      { id: 'enthes', t: 'calc', k: 'ell', c: [0, 4.9, -17], r: [2.5, 0.8, 2.2], when: 'tendino' },
+      { id: 'hyper', t: 'hyper', k: 'ell', c: [0, 6.2, -9], r: [5, 1.8, 6], when: 'tendino' },
+      { id: 'tendinosis', t: 'tendinosis', k: 'ell', c: [0, 6.4, -9], r: [7, 2.9, 9], when: 'tendino' },
+      { id: 'tear', t: 'fluid', k: 'ell', c: [0, 7.2, -11], r: [4, 1.3, 4], when: 'cettear' },
+      { id: 'cet', t: 'tendon', k: 'cap', pts: [[0, 5.6, -24], [0, 6.4, -11], [0, 7.4, 0], [0, 7.6, 13]], r: 2.2, sx: 4 },
+      { id: 'rcl', t: 'lig', k: 'cap', pts: [[0, 9.0, -13], [0, 10.0, -2], [0, 10.9, 10]], r: 0.9, sx: 4.5 },
+      { id: 'fringe', t: 'fibro', k: 'ell', c: [0, 12, 8.6], r: [6, 1.6, 1.9] },
+      { id: 'lepi', t: 'bone', k: 'ell', c: [0, 15.5, -21], r: [13, 8.5, 13] },
+      { id: 'capit', t: 'bone', k: 'ell', c: [0, 21.3, -2], r: [10, 10, 10] },
+      { id: 'rhead', t: 'bone', k: 'ell', c: [0, 19.5, 17], r: [11, 7.5, 8] },
+      { id: 'radius', t: 'bone', k: 'cap', pts: [[0, 20.5, 22], [0, 23, 50]], r: 6 },
+      { id: 'hcart', t: 'cart', k: 'ell', c: [0, 21.3, -2], r: [11, 11, 11] },
+      { id: 'extm', t: 'muscle', k: 'ell', c: [0, 9.5, 34], r: [17, 6, 26], f: [0, 0.16, 1] }
+    ],
+    pathos: [
+      { id: 'tendino', name: ['Épicondylalgie : tendinose + hyperhémie + enthésophyte', 'Lateral epicondylalgia: tendinosis + hyperaemia + enthesophyte'] },
+      { id: 'cettear', name: ['Rupture partielle profonde', 'Deep partial tear'] }
+    ],
+    views: [
+      { id: 'cetL', name: ['Tendon commun des extenseurs — grand axe', 'Common extensor tendon — long axis'], pose: { a: 0, z: -5, rot: 90 }, depth: 25, probe: 'lin',
+        see: ['cet', 'rcl', 'lepi', 'capit', 'rhead', 'fringe', 'extm'],
+        txt: ['Tendon fibrillaire triangulaire naissant de l\'épicondyle latéral, au-dessus du ligament collatéral radial et de l\'interligne radio-capitulaire.',
+              'Triangular fibrillar tendon arising from the lateral epicondyle, above the radial collateral ligament and radiocapitellar joint.'] }
+    ],
+    targets: [
+      { id: 'cetinj', validated: false, name: ['Infiltration péritendineuse des extenseurs', 'Peritendinous common extensor injection'], view: 'cetL',
+        needle: { mode: 'in', side: 1, dist: 2, angle: 12 }, zone: { c: [0, 4.2, -4], r: 1.0, useZ: true }, avoid: ['rcl', 'cet'],
+        txt: ['Grand axe, aiguille dans le plan de distal vers proximal. Dépôt à la surface du tendon près de l\'enthèse, sans traverser vers le ligament collatéral radial.',
+              'Long axis, in-plane needle from distal to proximal. Deposit on the surface of the tendon near the enthesis, without crossing to the radial collateral ligament.'],
+        pit: ['Dépôt sous-cutané (atrophie, dépigmentation). Atteinte du ligament collatéral radial.', 'Subcutaneous deposit (atrophy, depigmentation). Injury to the radial collateral ligament.'] }
+    ] },
+
+  /* ───────────────────────── GENOU ───────────────────────── */
+  { id: 'knee', name: ['Genou — récessus suprapatellaire', 'Knee — suprapatellar recess'], marker: [43, 72],
+    rx: 55, ry: 50, L: 150, bg: 'conn',
+    axes: { xp: ['médial', 'medial'], xm: ['latéral', 'lateral'], zp: ['distal', 'distal'], zm: ['proximal', 'proximal'] },
+    prims: [
+      { id: 'skin', t: 'skin', k: 'lay', d: [0, 1.6] },
+      { id: 'fat', t: 'fat', k: 'lay', d: [1.6, 3.6] },
+      { id: 'synov', t: 'hyper', k: 'ell', c: [0, 17.6, -14], r: [20, 1.2, 18], when: 'synovitis' },
+      { id: 'synov', t: 'tendinosis', k: 'ell', c: [0, 17.6, -14], r: [24, 1.6, 22], when: 'synovitis' },
+      { id: 'sprecess', t: 'bursa', k: 'cap', pts: [[0, 13.4, -40], [0, 13.7, -5], [0, 14.8, 8]], r: 0.6, sx: 38,
+        alt: { effusion: { r: 4.2, sx: 6.5, t: 'fluid', pts: [[0, 14.5, -40], [0, 15, -5], [0, 16, 6]] }, synovitis: { r: 4.2, sx: 6.5, t: 'fluid', pts: [[0, 14.5, -40], [0, 15, -5], [0, 16, 6]] } } },
+      { id: 'qt', t: 'tendon', k: 'cap', pts: [[0, 7.6, -68], [0, 7.2, -20], [0, 6.8, 18]], r: 3.3, sx: 6 },
+      { id: 'patella', t: 'bone', k: 'ell', c: [0, 10.6, 42], r: [22, 7, 23] },
+      { id: 'spfat', t: 'fat', k: 'ell', c: [0, 11.8, 10], r: [15, 2.4, 9] },
+      { id: 'pffat', t: 'fat', k: 'ell', c: [0, 19.5, -14], r: [24, 4.6, 30] },
+      { id: 'femur', t: 'bone', k: 'cap', pts: [[0, 41, -75], [0, 39, 8]], r: 16 },
+      { id: 'trochlea', t: 'bone', k: 'ell', c: [0, 38, 30], r: [32, 16, 22] },
+      { id: 'hcart', t: 'cart', k: 'ell', c: [0, 38, 30], r: [33.5, 17.8, 23.5] },
+      { id: 'vint', t: 'muscle', k: 'ell', c: [0, 17, -62], r: [22, 6.5, 26], f: [0, 0.2, 1] },
+      { id: 'vmed', t: 'muscle', k: 'ell', c: [30, 19, -30], r: [20, 14, 48], f: [-0.3, 0.2, 1] },
+      { id: 'vlat', t: 'muscle', k: 'ell', c: [-30, 19, -30], r: [20, 14, 48], f: [0.3, 0.2, 1] }
+    ],
+    pathos: [
+      { id: 'effusion', name: ['Épanchement articulaire', 'Joint effusion'] },
+      { id: 'synovitis', name: ['Synovite (épanchement + hyperhémie)', 'Synovitis (effusion + hyperaemia)'] }
+    ],
+    views: [
+      { id: 'spL', name: ['Suprapatellaire — grand axe', 'Suprapatellar — long axis'], pose: { a: 0, z: -6, rot: 90 }, depth: 45, probe: 'lin',
+        see: ['qt', 'spfat', 'sprecess', 'pffat', 'femur', 'patella'],
+        txt: ['Genou fléchi à 20–30°. Tendon quadricipital fibrillaire s\'insérant sur la patella ; récessus entre les coussinets graisseux suprapatellaire et préfémoral.',
+              'Knee flexed 20–30°. Fibrillar quadriceps tendon inserting on the patella; recess between the suprapatellar and prefemoral fat pads.'] },
+      { id: 'spS', name: ['Suprapatellaire — petit axe', 'Suprapatellar — short axis'], pose: { a: 0, z: -14, rot: 0 }, depth: 45, probe: 'lin',
+        see: ['qt', 'sprecess', 'pffat', 'femur', 'vmed', 'vlat'],
+        txt: ['Vue de travail pour la ponction/infiltration par abord supéro-latéral dans le plan.', 'Working view for superolateral in-plane aspiration/injection.'] }
+    ],
+    targets: [
+      { id: 'kneeinj', validated: false, name: ['Ponction / infiltration du récessus suprapatellaire', 'Suprapatellar recess aspiration / injection'], view: 'spS',
+        needle: { mode: 'in', side: -1, dist: 20, angle: 22 }, ok: ['sprecess'], avoid: ['qt', 'hcart'],
+        txt: ['Petit axe, abord supéro-latéral dans le plan, sous le tendon quadricipital. Plus facile en présence d\'épanchement (activer la pathologie).',
+              'Short axis, superolateral in-plane approach, under the quadriceps tendon. Easier with an effusion (turn on the pathology).'],
+        pit: ['Dépôt dans la graisse préfémorale. Traversée du tendon quadricipital.', 'Deposit in the prefemoral fat. Crossing the quadriceps tendon.'] }
+    ] },
+
+  /* ───────────────────────── ACHILLE ───────────────────────── */
+  { id: 'achilles', name: ['Cheville postérieure — Achille', 'Posterior ankle — Achilles'], marker: [42, 93],
+    rx: 30, ry: 40, L: 140, bg: 'conn',
+    axes: { xp: ['médial', 'medial'], xm: ['latéral', 'lateral'], zp: ['distal', 'distal'], zm: ['proximal', 'proximal'] },
+    motion: { name: ['Flexion dorsale ↔ plantaire', 'Dorsi ↔ plantar flexion'] },
+    prims: [
+      { id: 'skin', t: 'skin', k: 'lay', d: [0, 1.4] },
+      { id: 'fat', t: 'fat', k: 'lay', d: [1.4, 2.8] },
+      { id: 'ssv', t: 'vein', k: 'cap', pts: Z(-13, 6.4, -70, 30), r: 1.2, flow: -1 },
+      { id: 'sural', t: 'nerve', k: 'cap', pts: Z(-10.4, 5.6, -70, 30), r: 0.9 },
+      { id: 'enthes', t: 'calc', k: 'ell', c: [0, 8.4, 38], r: [4, 1, 3], when: 'enthesop' },
+      { id: 'hyper', t: 'hyper', k: 'ell', c: [0, 8.6, -5], r: [5, 1.6, 12], when: 'tendino' },
+      { id: 'tendinosis', t: 'tendinosis', k: 'ell', c: [0, 6.6, -5], r: [8.6, 4.6, 19], when: 'tendino' },
+      { id: 'tear', t: 'fluid', k: 'ell', c: [0, 5.6, -12], r: [7.4, 2.9, 10], when: 'rupture' },
+      { id: 'achilles', t: 'tendon', k: 'cap', pts: [[0, 5.5, -68], [0, 5.5, 10], [0, 7, 30], [0, 9, 42]], r: 2.6, sx: 2.8, slide: 1 },
+      { id: 'rcb', t: 'bursa', k: 'ell', c: [0, 11.3, 27], r: [6, 0.9, 4.2], alt: { rcbursitis: { r: [7, 2.4, 5.5], c: [0, 12.2, 26], t: 'fluid' }, enthesop: { r: [7, 2.4, 5.5], c: [0, 12.2, 26], t: 'fluid' } } },
+      { id: 'calcaneus', t: 'bone', k: 'ell', c: [0, 24, 46], r: [16, 17, 22] },
+      { id: 'tibia', t: 'bone', k: 'cap', pts: [[5, 42, -72], [5, 40, 4]], r: 13 },
+      { id: 'soleus', t: 'muscle', k: 'ell', c: [0, 11.5, -58], r: [14, 4.2, 22], f: [0, 0.25, 1] },
+      { id: 'kager', t: 'fat', k: 'ell', c: [0, 16.5, 0], r: [14, 8.4, 30] },
+      { id: 'fhl', t: 'muscle', k: 'ell', c: [2, 26, -22], r: [13, 7.5, 40], f: [0, 0.2, 1] }
+    ],
+    pathos: [
+      { id: 'tendino', name: ['Tendinopathie corporéale fusiforme', 'Fusiform mid-portion tendinopathy'] },
+      { id: 'rupture', name: ['Rupture complète (hiatus)', 'Complete rupture (gap)'] },
+      { id: 'rcbursitis', name: ['Bursite rétro-calcanéenne', 'Retrocalcaneal bursitis'] },
+      { id: 'enthesop', name: ['Enthésopathie + bursite', 'Insertional enthesopathy + bursitis'] }
+    ],
+    views: [
+      { id: 'achL', name: ['Tendon d\'Achille — grand axe', 'Achilles tendon — long axis'], pose: { a: 0, z: 16, rot: 90 }, depth: 30, probe: 'lin',
+        see: ['achilles', 'kager', 'rcb', 'calcaneus', 'fhl'],
+        txt: ['Patient en décubitus ventral, pied hors de la table. Tendon fibrillaire d\'épaisseur régulière, graisse de Kager en profondeur, bourse rétro-calcanéenne à l\'angle postéro-supérieur du calcanéus.',
+              'Patient prone, foot off the table. Fibrillar tendon of even thickness, Kager\'s fat deep to it, retrocalcaneal bursa at the posterosuperior calcaneal angle.'] },
+      { id: 'achI', name: ['Insertion d\'Achille — grand axe', 'Achilles insertion — long axis'], pose: { a: 0, z: 27, rot: 90 }, depth: 30, probe: 'lin',
+        see: ['achilles', 'rcb', 'calcaneus', 'kager'],
+        txt: ['Sonde centrée sur l\'angle postéro-supérieur du calcanéus : la bourse rétro-calcanéenne est la fine lame hypoéchogène entre le tendon et l\'os.',
+              'Probe centred on the posterosuperior calcaneal angle: the retrocalcaneal bursa is the thin hypoechoic layer between tendon and bone.'] },
+      { id: 'achS', name: ['Tendon d\'Achille — petit axe', 'Achilles tendon — short axis'], pose: { a: 0, z: -5, rot: 0 }, depth: 30, probe: 'lin',
+        see: ['achilles', 'kager', 'sural', 'ssv'],
+        txt: ['Tendon ovalaire à concavité antérieure. Nerf sural et petite veine saphène au bord latéral : à repérer avant tout geste.',
+              'Oval tendon with an anterior concavity. Sural nerve and small saphenous vein at the lateral edge: find them before any procedure.'] }
+    ],
+    targets: [
+      { id: 'rcbinj', validated: false, name: ['Infiltration de la bourse rétro-calcanéenne', 'Retrocalcaneal bursa injection'], view: 'achI',
+        needle: { mode: 'out', side: 1, dist: 20, angle: 36 }, ok: ['rcb'], avoid: ['achilles', 'sural', 'ssv'],
+        txt: ['Sonde dans le grand axe, aiguille hors du plan par abord latéral, en avant du tendon. La pointe apparaît comme un point brillant dans la bourse.',
+              'Probe in long axis, out-of-plane needle from lateral, anterior to the tendon. The tip appears as a bright dot in the bursa.'],
+        pit: ['Injection intratendineuse (risque de rupture). Atteinte du nerf sural par abord latéral trop postérieur.', 'Intratendinous injection (rupture risk). Sural nerve injury if the lateral entry is too posterior.'] }
+    ] },
+
+  /* ───────────────────────── AVANT-BRAS (TOXINE) ───────────────────────── */
+  { id: 'forearm', name: ['Avant-bras antérieur — tiers proximal', 'Anterior forearm — proximal third'], marker: [23, 45], tox: true,
+    rx: 42, ry: 32, L: 120, bg: 'conn',
+    axes: { xp: ['ulnaire', 'ulnar'], xm: ['radial', 'radial'], zp: ['distal', 'distal'], zm: ['proximal', 'proximal'] },
+    motion: { name: ['Flexion passive des doigts', 'Passive finger flexion'] },
+    prims: [
+      { id: 'skin', t: 'skin', k: 'lay', d: [0, 1.5] },
+      { id: 'fat', t: 'fat', k: 'lay', d: [1.5, 4.2] },
+      { id: 'radialA', t: 'artery', k: 'cap', pts: Z(-20, 12.6, -60, 60), r: 1.2, flow: 1 },
+      { id: 'srn', t: 'nerve', k: 'cap', pts: Z(-23.2, 13.4, -60, 60), r: 0.85 },
+      { id: 'median', t: 'nerve', k: 'cap', pts: Z(0.5, 21.6, -60, 60), r: 1.45, sx: 1.3 },
+      { id: 'ulnarA', t: 'artery', k: 'cap', pts: Z(16.2, 21.8, -60, 60), r: 1.2, flow: 1 },
+      { id: 'ulnarN', t: 'nerve', k: 'cap', pts: Z(19.4, 22.2, -60, 60), r: 1.3 },
+      { id: 'aia', t: 'artery', k: 'cap', pts: Z(1, 36.4, -60, 60), r: 0.9, flow: 1 },
+      { id: 'iom', t: 'lig', k: 'cap', pts: [[-9, 37.5, 0], [10, 42.5, 0]], r: 0.5, sz: 120 },
+      { id: 'radius', t: 'bone', k: 'cap', pts: [[-14, 36, -62], [-16, 38, 62]], r: 6.5 },
+      { id: 'ulna', t: 'bone', k: 'cap', pts: [[17, 45, -62], [15, 43, 62]], r: 6.5 },
+      { id: 'pl', t: 'muscle', k: 'ell', c: [-1, 8, 0], r: [5.5, 3.2, 70], f: [0, 0.1, 1] },
+      { id: 'fcr', t: 'muscle', k: 'ell', c: [-12, 10.5, 0], r: [8, 5.2, 70], f: [0.1, 0.15, 1] },
+      { id: 'br', t: 'muscle', k: 'ell', c: [-28, 15, 0], r: [9, 8.5, 70], f: [0, 0.1, 1] },
+      { id: 'fcu', t: 'muscle', k: 'ell', c: [25, 14.5, 0], r: [8.5, 8.5, 70], f: [-0.1, 0.2, 1] },
+      { id: 'pt', t: 'muscle', k: 'ell', c: [-15, 19.5, 0], r: [9.5, 4.6, 70], f: [0.5, 0.1, 1] },
+      { id: 'fds', t: 'muscle', k: 'ell', c: [5, 15.5, 0], r: [15.5, 5.6, 70], f: [0, 0.18, 1], slide: 1 },
+      { id: 'fpl', t: 'muscle', k: 'ell', c: [-9, 28, 0], r: [8.5, 5.4, 70], f: [0, 0.2, 1] },
+      { id: 'fdp', t: 'muscle', k: 'ell', c: [12, 29, 0], r: [14.5, 8, 70], f: [0, 0.2, 1], slide: 1 },
+      { id: 'ecr', t: 'muscle', k: 'ell', c: [-33, 31, 0], r: [8, 11, 70] },
+      { id: 'extcomp', t: 'muscle', k: 'ell', c: [0, 53, 0], r: [30, 8.5, 70] }
+    ],
+    pathos: [],
+    views: [
+      { id: 'faS', name: ['Coupe transversale — loge antérieure', 'Transverse view — anterior compartment'], pose: { a: 0, z: 0, rot: 0 }, depth: 50, probe: 'lin',
+        see: ['fcr', 'pl', 'fds', 'fdp', 'fpl', 'pt', 'median', 'radius', 'ulna'],
+        txt: ['Nerf médian = repère central, entre fléchisseur superficiel (au-dessus) et profond (en dessous). Faire fléchir un doigt pour voir glisser les faisceaux.',
+              'Median nerve = central landmark between superficialis (above) and profundus (below). Flex one finger to see the fascicles glide.'] },
+      { id: 'faU', name: ['Versant ulnaire', 'Ulnar side'], pose: { a: 26, z: 0, rot: 0 }, depth: 45, probe: 'lin',
+        see: ['fcu', 'fdp', 'ulnarN', 'ulnarA', 'ulna'],
+        txt: ['Fléchisseur ulnaire du carpe en surface ; paquet ulnaire (nerf + artère) entre lui et le fléchisseur profond.', 'Flexor carpi ulnaris superficially; ulnar bundle (nerve + artery) between it and profundus.'] },
+      { id: 'faR', name: ['Versant radial', 'Radial side'], pose: { a: -28, z: 0, rot: 0 }, depth: 45, probe: 'lin',
+        see: ['br', 'fcr', 'pt', 'radialA', 'srn', 'radius'],
+        txt: ['Brachioradial en surface ; artère radiale et nerf radial superficiel sous son bord.', 'Brachioradialis superficially; radial artery and superficial radial nerve under its edge.'] }
+    ],
+    targets: [
+      { id: 'tox_fcr', validated: false, tox: true, name: ['Toxine — fléchisseur radial du carpe', 'Toxin — flexor carpi radialis'], view: 'faS', needle: { mode: 'in', side: -1, dist: 5, angle: 22 }, ok: ['fcr'], avoid: ['median', 'radialA', 'srn'], act: ['Flexion et inclinaison radiale du poignet', 'Wrist flexion and radial deviation'] },
+      { id: 'tox_pt', validated: false, tox: true, name: ['Toxine — rond pronateur', 'Toxin — pronator teres'], view: 'faS', needle: { mode: 'in', side: -1, dist: 5, angle: 42 }, ok: ['pt'], avoid: ['median', 'radialA', 'srn'], act: ['Pronation de l\'avant-bras', 'Forearm pronation'] },
+      { id: 'tox_fds', validated: false, tox: true, name: ['Toxine — fléchisseur superficiel des doigts', 'Toxin — flexor digitorum superficialis'], view: 'faS', needle: { mode: 'in', side: 1, dist: 5, angle: 30 }, ok: ['fds'], avoid: ['median', 'ulnarA', 'ulnarN'], act: ['Flexion des IPP des doigts', 'PIP flexion of the fingers'] },
+      { id: 'tox_fdp', validated: false, tox: true, name: ['Toxine — fléchisseur profond des doigts', 'Toxin — flexor digitorum profundus'], view: 'faU', needle: { mode: 'in', side: 1, dist: 2, angle: 45 }, ok: ['fdp'], avoid: ['median', 'ulnarA', 'ulnarN', 'aia'], act: ['Flexion des IPD des doigts', 'DIP flexion of the fingers'] },
+      { id: 'tox_fcu', validated: false, tox: true, name: ['Toxine — fléchisseur ulnaire du carpe', 'Toxin — flexor carpi ulnaris'], view: 'faU', needle: { mode: 'in', side: 1, dist: 5, angle: 25 }, ok: ['fcu'], avoid: ['ulnarA', 'ulnarN'], act: ['Flexion et inclinaison ulnaire du poignet', 'Wrist flexion and ulnar deviation'] },
+      { id: 'tox_fpl', validated: false, tox: true, name: ['Toxine — long fléchisseur du pouce', 'Toxin — flexor pollicis longus'], view: 'faR', needle: { mode: 'in', side: -1, dist: 5, angle: 50 }, ok: ['fpl'], avoid: ['median', 'radialA', 'srn', 'aia'], act: ['Flexion de l\'IP du pouce', 'Thumb IP flexion'] },
+      { id: 'tox_br', validated: false, tox: true, name: ['Toxine — brachioradial', 'Toxin — brachioradialis'], view: 'faR', needle: { mode: 'in', side: -1, dist: 5, angle: 25 }, ok: ['br'], avoid: ['radialA', 'srn'], act: ['Flexion du coude (avant-bras en position neutre)', 'Elbow flexion (forearm neutral)'] }
+    ] },
+
+  /* ───────────────────────── MOLLET (TOXINE) ───────────────────────── */
+  { id: 'calf', name: ['Jambe postérieure — tiers proximal', 'Posterior leg — proximal third'], marker: [58, 84], tox: true,
+    rx: 55, ry: 52, L: 170, bg: 'conn',
+    axes: { xp: ['médial', 'medial'], xm: ['latéral', 'lateral'], zp: ['distal', 'distal'], zm: ['proximal', 'proximal'] },
+    prims: [
+      { id: 'skin', t: 'skin', k: 'lay', d: [0, 1.8] },
+      { id: 'fat', t: 'fat', k: 'lay', d: [1.8, 5.5] },
+      { id: 'ssv', t: 'vein', k: 'cap', pts: Z(-1, 7.4, -85, 85), r: 1.4, flow: -1 },
+      { id: 'sural', t: 'nerve', k: 'cap', pts: Z(-3.8, 7.8, -85, 85), r: 0.85 },
+      { id: 'tibialN', t: 'nerve', k: 'cap', pts: Z(4, 43, -85, 85), r: 1.9, sx: 1.2 },
+      { id: 'pta', t: 'artery', k: 'cap', pts: Z(8.4, 44.2, -85, 85), r: 1.5, flow: 1 },
+      { id: 'ptv', t: 'vein', k: 'cap', pts: Z(11.2, 42.6, -85, 85), r: 1.3, flow: -1 },
+      { id: 'ptv', t: 'vein', k: 'cap', pts: Z(7.4, 47, -85, 85), r: 1.2, flow: -1 },
+      { id: 'peroA', t: 'artery', k: 'cap', pts: Z(-14, 46.5, -85, 85), r: 1.2, flow: 1 },
+      { id: 'iom', t: 'lig', k: 'cap', pts: [[-22, 65, 0], [2, 70.5, 0]], r: 0.6, sz: 150 },
+      { id: 'tibia', t: 'bone', k: 'cap', pts: [[13, 77, -88], [13, 77, 88]], r: 14.5 },
+      { id: 'fibula', t: 'bone', k: 'cap', pts: [[-29, 63, -88], [-29, 63, 88]], r: 7 },
+      { id: 'gm', t: 'muscle', k: 'ell', c: [18, 15.5, -10], r: [23, 9.5, 80], f: [0, 0.3, 1] },
+      { id: 'gl', t: 'muscle', k: 'ell', c: [-20, 14.5, -10], r: [19, 8, 74], f: [0, 0.3, 1] },
+      { id: 'soleus', t: 'muscle', k: 'ell', c: [0, 31, 0], r: [42, 9.8, 85], f: [0, -0.3, 1] },
+      { id: 'fdl', t: 'muscle', k: 'ell', c: [22, 51, 0], r: [9, 7, 85], f: [0, 0.2, 1] },
+      { id: 'fhl', t: 'muscle', k: 'ell', c: [-22, 50, 0], r: [11, 8, 85], f: [0, 0.2, 1] },
+      { id: 'tp', t: 'muscle', k: 'ell', c: [-4, 57, 0], r: [14, 9, 85], f: [0, 0.25, 1] },
+      { id: 'antcomp', t: 'muscle', k: 'ell', c: [-8, 86, 0], r: [26, 10, 85] }
+    ],
+    pathos: [],
+    views: [
+      { id: 'calfS', name: ['Coupe transversale postérieure', 'Posterior transverse view'], pose: { a: 0, z: 0, rot: 0 }, depth: 70, probe: 'cvx',
+        see: ['gm', 'gl', 'soleus', 'tibialN', 'pta', 'tp', 'fdl', 'fhl', 'tibia', 'fibula'],
+        txt: ['Trois étages : gastrocnémiens, soléaire, loge profonde. Le paquet tibial postérieur (nerf + artère + veines) sépare le soléaire de la loge profonde. Sonde convexe ou basse fréquence pour voir le tibial postérieur.',
+              'Three layers: gastrocnemii, soleus, deep compartment. The posterior tibial bundle (nerve + artery + veins) separates soleus from the deep compartment. Use a curvilinear or low-frequency probe to see tibialis posterior.'] },
+      { id: 'calfM', name: ['Abord médial', 'Medial approach'], pose: { a: 34, z: 0, rot: 0 }, depth: 60, probe: 'lin',
+        see: ['gm', 'soleus', 'fdl', 'tp', 'tibia', 'pta', 'tibialN'],
+        txt: ['Derrière le bord médial du tibia : long fléchisseur des orteils puis tibial postérieur, en restant en avant du paquet tibial.', 'Behind the medial tibial border: flexor digitorum longus then tibialis posterior, staying anterior to the tibial bundle.'] }
+    ],
+    targets: [
+      { id: 'tox_gm', validated: false, tox: true, name: ['Toxine — gastrocnémien médial', 'Toxin — medial gastrocnemius'], view: 'calfS', needle: { mode: 'in', side: 1, dist: 6, angle: 20 }, ok: ['gm'], avoid: ['ssv', 'sural'], act: ['Flexion plantaire (genou tendu)', 'Plantar flexion (knee extended)'] },
+      { id: 'tox_gl', validated: false, tox: true, name: ['Toxine — gastrocnémien latéral', 'Toxin — lateral gastrocnemius'], view: 'calfS', needle: { mode: 'in', side: -1, dist: 6, angle: 20 }, ok: ['gl'], avoid: ['ssv', 'sural'], act: ['Flexion plantaire (genou tendu)', 'Plantar flexion (knee extended)'] },
+      { id: 'tox_sol', validated: false, tox: true, name: ['Toxine — soléaire', 'Toxin — soleus'], view: 'calfS', needle: { mode: 'in', side: 1, dist: 6, angle: 38 }, ok: ['soleus'], avoid: ['tibialN', 'pta', 'ptv', 'ssv', 'sural'], act: ['Flexion plantaire (genou fléchi)', 'Plantar flexion (knee flexed)'] },
+      { id: 'tox_tp', validated: false, tox: true, name: ['Toxine — tibial postérieur', 'Toxin — tibialis posterior'], view: 'calfM', needle: { mode: 'in', side: 1, dist: 2, angle: 70, max: 70 }, ok: ['tp'], avoid: ['tibialN', 'pta', 'ptv', 'peroA'], act: ['Inversion et flexion plantaire du pied', 'Foot inversion and plantar flexion'] },
+      { id: 'tox_fdl', validated: false, tox: true, name: ['Toxine — long fléchisseur des orteils', 'Toxin — flexor digitorum longus'], view: 'calfM', needle: { mode: 'in', side: 1, dist: 2, angle: 72, max: 70 }, ok: ['fdl'], avoid: ['tibialN', 'pta', 'ptv'], act: ['Flexion des orteils 2 à 5', 'Flexion of toes 2–5'] },
+      { id: 'tox_fhl', validated: false, tox: true, name: ['Toxine — long fléchisseur de l\'hallux', 'Toxin — flexor hallucis longus'], view: 'calfS', needle: { mode: 'in', side: -1, dist: 2, angle: 72, max: 70 }, ok: ['fhl'], avoid: ['peroA', 'tibialN', 'pta', 'ssv', 'sural'], act: ['Flexion du gros orteil', 'Great toe flexion'] }
+    ] }
+  ];
+
+  /* Patrons de spasticité → muscles candidats. sc = scène où le muscle est modélisé (sinon : à venir). */
+  var PATTERNS = [
+    { name: ['Épaule en adduction / rotation interne', 'Adducted / internally rotated shoulder'], m: [['Grand pectoral', 'Pectoralis major'], ['Subscapulaire', 'Subscapularis'], ['Grand dorsal', 'Latissimus dorsi'], ['Grand rond', 'Teres major']] },
+    { name: ['Coude fléchi', 'Flexed elbow'], m: [['Brachial', 'Brachialis'], ['Biceps brachial', 'Biceps brachii'], ['Brachioradial', 'Brachioradialis', 'tox_br']] },
+    { name: ['Avant-bras en pronation', 'Pronated forearm'], m: [['Rond pronateur', 'Pronator teres', 'tox_pt'], ['Carré pronateur', 'Pronator quadratus']] },
+    { name: ['Poignet fléchi', 'Flexed wrist'], m: [['Fléchisseur radial du carpe', 'Flexor carpi radialis', 'tox_fcr'], ['Fléchisseur ulnaire du carpe', 'Flexor carpi ulnaris', 'tox_fcu']] },
+    { name: ['Poing fermé', 'Clenched fist'], m: [['Fléchisseur superficiel des doigts', 'Flexor digitorum superficialis', 'tox_fds'], ['Fléchisseur profond des doigts', 'Flexor digitorum profundus', 'tox_fdp']] },
+    { name: ['Pouce dans la paume', 'Thumb-in-palm'], m: [['Long fléchisseur du pouce', 'Flexor pollicis longus', 'tox_fpl'], ['Adducteur du pouce', 'Adductor pollicis'], ['Court fléchisseur du pouce', 'Flexor pollicis brevis']] },
+    { name: ['Hanche en adduction', 'Adducted hip'], m: [['Long adducteur', 'Adductor longus'], ['Grand adducteur', 'Adductor magnus'], ['Gracile', 'Gracilis']] },
+    { name: ['Genou raide (extension)', 'Stiff knee (extension)'], m: [['Droit fémoral', 'Rectus femoris'], ['Vaste intermédiaire', 'Vastus intermedius']] },
+    { name: ['Pied équin', 'Equinus foot'], m: [['Gastrocnémien médial', 'Medial gastrocnemius', 'tox_gm'], ['Gastrocnémien latéral', 'Lateral gastrocnemius', 'tox_gl'], ['Soléaire', 'Soleus', 'tox_sol']] },
+    { name: ['Pied varus', 'Varus foot'], m: [['Tibial postérieur', 'Tibialis posterior', 'tox_tp'], ['Tibial antérieur', 'Tibialis anterior']] },
+    { name: ['Orteils en griffe', 'Claw toes'], m: [['Long fléchisseur des orteils', 'Flexor digitorum longus', 'tox_fdl'], ['Long fléchisseur de l\'hallux', 'Flexor hallucis longus', 'tox_fhl']] },
+    { name: ['Hyperextension du gros orteil', 'Striatal (hitchhiker\'s) toe'], m: [['Long extenseur de l\'hallux', 'Extensor hallucis longus']] }
+  ];
+
+  /* Leçons sur les artefacts et pièges : chaque leçon charge une scène, une vue et parfois une pathologie. */
+  var LESSONS = [
+    { name: ['Anisotropie', 'Anisotropy'], sc: 'shoulder', view: 'lhbS',
+      txt: ['Bascule la sonde (curseur « Bascule ») de quelques degrés : le tendon du biceps passe de blanc à noir alors que rien n\'a changé. Un tendon noir n\'est une rupture que s\'il le reste quand le faisceau est perpendiculaire.',
+            'Tilt the probe a few degrees ("Tilt" slider): the biceps tendon goes from white to black though nothing changed. A black tendon is only a tear if it stays black when the beam is perpendicular.'] },
+    { name: ['Ombre acoustique', 'Acoustic shadowing'], sc: 'shoulder', view: 'sspL', patho: 'calc',
+      txt: ['La corticale osseuse et la calcification réfléchissent presque tout le faisceau : ligne très brillante puis vide derrière. L\'acromion masque le tendon : il faut la position de Crass pour le dégager.',
+            'Bone cortex and calcification reflect almost the whole beam: a very bright line with a void behind. The acromion hides the tendon: the Crass position brings it out.'] },
+    { name: ['Renforcement postérieur', 'Posterior enhancement'], sc: 'knee', view: 'spL', patho: 'effusion',
+      txt: ['Le liquide n\'atténue pas le faisceau : les tissus situés derrière l\'épanchement paraissent plus brillants que leurs voisins à la même profondeur.',
+            'Fluid does not attenuate the beam: tissue behind the effusion looks brighter than its neighbours at the same depth.'] },
+    { name: ['Doppler : angle et gain', 'Doppler: angle and gain'], sc: 'carpal', view: 'ctS', doppler: 'color',
+      txt: ['En petit axe strict le flux est perpendiculaire au faisceau : peu ou pas de couleur. Bascule légèrement la sonde pour récupérer le signal. Monte le gain Doppler : la couleur déborde des vaisseaux (artefact de saturation).',
+            'In a strict short axis flow is perpendicular to the beam: little or no colour. Tilt slightly to recover signal. Raise Doppler gain: colour bleeds outside the vessels (blooming artefact).'] },
+    { name: ['Compression : veine ou artère ?', 'Compression: vein or artery?'], sc: 'calf', view: 'calfS',
+      txt: ['Augmente la pression de la sonde : les veines s\'écrasent complètement, les artères restent rondes et pulsatiles.', 'Increase probe pressure: veins collapse completely, arteries stay round and pulsatile.'] },
+    { name: ['Fréquence et pénétration', 'Frequency and penetration'], sc: 'calf', view: 'calfS', probe: 'lin',
+      txt: ['Avec la sonde linéaire à 15 MHz le tibial postérieur est invisible : le faisceau est atténué avant de l\'atteindre. Baisse la fréquence ou passe à la sonde convexe.',
+            'With the 15 MHz linear probe tibialis posterior is invisible: the beam is attenuated before reaching it. Lower the frequency or switch to the curvilinear probe.'] },
+    { name: ['Aiguille : angle et visibilité', 'Needle: angle and visibility'], sc: 'forearm', view: 'faS', needle: { mode: 'in', side: 1, dist: 5, angle: 55 },
+      txt: ['Plus l\'aiguille est verticale, moins elle renvoie d\'échos vers la sonde. Diminue l\'angle ou active l\'inclinaison du faisceau (beam steering). Fais glisser la sonde : dès que le plan quitte l\'aiguille, elle disparaît.',
+            'The steeper the needle, the fewer echoes return to the probe. Flatten the angle or turn on beam steering. Slide the probe: once the plane leaves the needle, it disappears.'] }
+  ];
+
+  /* Liens vers des banques d'images réelles (ouverture dans un nouvel onglet). */
+  var REFS = function (q) {
+    return [
+      ['Radiopaedia', 'https://radiopaedia.org/search?lang=us&q=' + encodeURIComponent(q + ' ultrasound') + '&scope=cases'],
+      ['Wikimedia Commons', 'https://commons.wikimedia.org/w/index.php?search=' + encodeURIComponent(q + ' ultrasound') + '&ns6=1'],
+      ['Ultrasoundcases.info', 'https://www.ultrasoundcases.info/cases/musculo-skeletal-joints-and-tendons/']
+    ];
+  };
+  var REFQ = { shoulder: 'supraspinatus tendon', carpal: 'median nerve carpal tunnel', elbow: 'common extensor tendon', knee: 'suprapatellar recess', achilles: 'Achilles tendon', forearm: 'forearm flexor muscles', calf: 'gastrocnemius soleus' };
+
+  var DATA = { NAMES: NAMES, SCENES: SCENES, PATTERNS: PATTERNS, LESSONS: LESSONS, REFS: REFS, REFQ: REFQ };
+  if (typeof module !== 'undefined' && module.exports) module.exports = DATA; else root.SIMDATA = DATA;
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+<script>
+/* PhysioSonoSim — moteur échographique (aucune dépendance, tourne aussi sous Node pour les tests).
+   Une seule source de vérité : les primitives de scenes.js servent à la fois à la vue 3D et à la coupe. */
+(function (root) {
+  var TI = { air: 0, skin: 1, fat: 2, muscle: 3, tendon: 4, lig: 5, nerve: 6, bone: 7, cart: 8, fluid: 9, bursa: 10, artery: 11, vein: 12, calc: 13, fibro: 14, conn: 15, tendinosis: 16, hyper: 17 };
+  var NB = 176, NS = 288;
+  var PROBES = {
+    lin: { name: ['Linéaire 10–18 MHz', 'Linear 10–18 MHz'], W: 40, fmin: 8, fmax: 18, f0: 14, cvx: false, hx: 22, hz: 7 },
+    hky: { name: ['Hockey-stick 15–22 MHz', 'Hockey stick 15–22 MHz'], W: 25, fmin: 12, fmax: 22, f0: 18, cvx: false, hx: 14, hz: 5 },
+    cvx: { name: ['Convexe 2–5 MHz', 'Curvilinear 2–5 MHz'], W: 56, fmin: 2, fmax: 6, f0: 4, cvx: true, R: 45, fov: 1.15, hx: 32, hz: 10 }
+  };
+
+  /* ---------- bruit ---------- */
+  function h3(x, y, z) {
+    var n = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 1440662683)) | 0;
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+  }
+  function vn(x, y, z) {
+    var ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+    var fx = x - ix, fy = y - iy, fz = z - iz;
+    fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy); fz = fz * fz * (3 - 2 * fz);
+    var a = h3(ix, iy, iz), b = h3(ix + 1, iy, iz), c = h3(ix, iy + 1, iz), d = h3(ix + 1, iy + 1, iz);
+    var e = h3(ix, iy, iz + 1), f = h3(ix + 1, iy, iz + 1), g = h3(ix, iy + 1, iz + 1), h = h3(ix + 1, iy + 1, iz + 1);
+    var l1 = a + (b - a) * fx, l2 = c + (d - c) * fx, l3 = e + (f - e) * fx, l4 = g + (h - g) * fx;
+    var m1 = l1 + (l2 - l1) * fy, m2 = l3 + (l4 - l3) * fy;
+    return m1 + (m2 - m1) * fz;
+  }
+  function worley(x, y) {
+    var ix = Math.floor(x), iy = Math.floor(y), best = 9;
+    for (var j = -1; j <= 1; j++) for (var i = -1; i <= 1; i++) {
+      var cx = ix + i, cy = iy + j;
+      var px = cx + 0.25 + 0.5 * h3(cx, cy, 7), py = cy + 0.25 + 0.5 * h3(cx, cy, 13);
+      var d = (px - x) * (px - x) + (py - y) * (py - y);
+      if (d < best) best = d;
+    }
+    return Math.sqrt(best);
+  }
+  function sstep(a, b, x) { var t = (x - a) / (b - a); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); }
+
+  /* ---------- vecteurs ---------- */
+  function norm(v) { var l = Math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }
+  function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+  function frame(f) {
+    f = norm(f);
+    var ref = Math.abs(f[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    var e1 = norm(cross(f, ref)), e2 = cross(f, e1);
+    return { f: f, e1: e1, e2: e2 };
+  }
+
+  /* ---------- compilation d'une scène ---------- */
+  function compile(scene, st) {
+    st = st || {};
+    var patho = st.patho || null, press = st.press || 0, mot = st.motion || 0;
+    var ids = [], idIdx = {};
+    function sid(id) { if (!(id in idIdx)) { idIdx[id] = ids.length; ids.push(id); } return idIdx[id]; }
+    sid('bg');
+    var prims = [];
+    var src = scene.prims.slice();
+    (st.blobs || []).forEach(function (b) { src.unshift({ id: 'inject', t: 'fluid', k: 'ell', c: b.c, r: b.r, blob: true }); });
+    src.forEach(function (p0) {
+      if (p0.when && p0.when !== patho) return;
+      var p = p0;
+      if (p0.alt && patho && p0.alt[patho]) { p = Object.assign({}, p0, p0.alt[patho]); }
+      var o = { id: p.id, sid: sid(p.id), t: TI[p.t], k: p.k, dark: p.dark || 1, slide: (p.slide || 0) * mot * 14, flow: p.flow || 0, blob: !!p.blob };
+      var mv = p.mv ? [p.mv[0] * mot, p.mv[1] * mot, p.mv[2] * mot] : [0, 0, 0];
+      if (p.k === 'lay') {
+        o.d0 = p.d[0]; o.d1 = p.d[1]; o.fr = frame(p.f || [0, 0, 1]);
+      } else if (p.k === 'shl') {
+        o.c = [p.c[0] + mv[0], p.c[1] + mv[1], p.c[2] + mv[2]]; o.r0 = p.r0; o.r1 = p.r1 - (o.t === TI.bursa ? 0 : 0); o.xr = p.xr; o.zr = p.zr;
+        o.ry = (p.r1 - p.r0) / 2; o.fr = { f: [0, 0, 1], e1: [1, 0, 0], e2: [0, 1, 0] };
+      } else if (p.k === 'ell') {
+        o.c = [p.c[0] + mv[0], p.c[1] + mv[1], p.c[2] + mv[2]]; o.r = p.r.slice();
+        o.fr = frame(p.f || [0, 0, 1]);
+        o.br = Math.max(o.r[0], o.r[1], o.r[2]);
+      } else {
+        var sx = p.sx || 1, sy = p.sy || 1, sz = p.sz || 1;
+        if (o.t === TI.vein) sy *= (1 - 0.92 * press);
+        if (o.t === TI.bursa || (o.t === TI.fluid && !p.blob)) sy *= (1 - 0.25 * press);
+        o.rx = p.r * sx; o.ry = p.r * sy; o.rz = p.r * sz;
+        o.segs = [];
+        var mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+        for (var i = 0; i < p.pts.length; i++) {
+          var q = p.pts[i];
+          for (var c = 0; c < 3; c++) { var v = q[c] + mv[c]; if (v < mn[c]) mn[c] = v; if (v > mx[c]) mx[c] = v; }
+        }
+        for (i = 0; i < p.pts.length - 1; i++) {
+          var a = [p.pts[i][0] + mv[0], p.pts[i][1] + mv[1], p.pts[i][2] + mv[2]];
+          var b = [p.pts[i + 1][0] + mv[0], p.pts[i + 1][1] + mv[1], p.pts[i + 1][2] + mv[2]];
+          var ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+          o.segs.push({ a: a, ab: ab, l2: ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2], fr: frame(p.f || ab) });
+        }
+        o.mn = [mn[0] - o.rx, mn[1] - o.ry, mn[2] - o.rz]; o.mx = [mx[0] + o.rx, mx[1] + o.ry, mx[2] + o.rz];
+      }
+      prims.push(o);
+    });
+    return { scene: scene, prims: prims, ids: ids, idIdx: idIdx, bg: TI[scene.bg || 'conn'], rx: scene.rx, ry: scene.ry, hl: scene.L / 2 };
+  }
+
+  /* résultat de la dernière recherche (variables de module pour éviter les allocations) */
+  var L_prim = null, L_q = 0, L_fr = null, L_depth = 0;
+  var BGFR = frame([0, 0, 1]);
+  function lookup(cs, x, y, z) {
+    var rx = cs.rx, ry = cs.ry, dx = x / rx, dy = (y - ry) / ry;
+    var k = Math.sqrt(dx * dx + dy * dy);
+    L_prim = null; L_q = 0; L_fr = BGFR;
+    if (k > 1 || z > cs.hl || z < -cs.hl) { L_depth = 0; return 0; }
+    var rad = Math.sqrt(x * x + (y - ry) * (y - ry));
+    var depth = k > 1e-6 ? rad * (1 / k - 1) : ry;
+    L_depth = depth;
+    var P = cs.prims;
+    for (var i = 0; i < P.length; i++) {
+      var p = P[i];
+      if (p.k === 'lay') {
+        if (depth >= p.d0 && depth < p.d1) { L_prim = p; L_q = 0; L_fr = p.fr; return p.t; }
+      } else if (p.k === 'shl') {
+        if (x < p.xr[0] || x > p.xr[1] || z < p.zr[0] || z > p.zr[1] || y > p.c[1]) continue;
+        var hx = x - p.c[0], hy = y - p.c[1], hz = z - p.c[2], rho = Math.sqrt(hx * hx + hy * hy + hz * hz);
+        if (rho >= p.r0 && rho < p.r1) {
+          var fr = p.fr, nx = hx / rho, ny = hy / rho, nz = hz / rho, fl = Math.sqrt(1 - nz * nz) || 1;
+          fr.f[0] = -nz * nx / fl; fr.f[1] = -nz * ny / fl; fr.f[2] = (1 - nz * nz) / fl;
+          fr.e2[0] = nx; fr.e2[1] = ny; fr.e2[2] = nz;
+          fr.e1[0] = fr.f[1] * nz - fr.f[2] * ny; fr.e1[1] = fr.f[2] * nx - fr.f[0] * nz; fr.e1[2] = fr.f[0] * ny - fr.f[1] * nx;
+          L_prim = p; L_q = Math.abs(2 * (rho - p.r0) / (p.r1 - p.r0) - 1); L_fr = fr; return p.t;
+        }
+      } else if (p.k === 'ell') {
+        var ex = (x - p.c[0]) / p.r[0], ey = (y - p.c[1]) / p.r[1], ez = (z - p.c[2]) / p.r[2];
+        var e = ex * ex + ey * ey + ez * ez;
+        if (e < 1) { L_prim = p; L_q = Math.sqrt(e); L_fr = p.fr; return p.t; }
+      } else {
+        if (x < p.mn[0] || x > p.mx[0] || y < p.mn[1] || y > p.mx[1] || z < p.mn[2] || z > p.mx[2]) continue;
+        var S = p.segs, best = 9, bf = null;
+        for (var s = 0; s < S.length; s++) {
+          var g = S[s], a = g.a, ab = g.ab;
+          var t = g.l2 > 0 ? ((x - a[0]) * ab[0] + (y - a[1]) * ab[1] + (z - a[2]) * ab[2]) / g.l2 : 0;
+          t = t < 0 ? 0 : t > 1 ? 1 : t;
+          var qx = (x - a[0] - ab[0] * t) / p.rx, qy = (y - a[1] - ab[1] * t) / p.ry, qz = (z - a[2] - ab[2] * t) / p.rz;
+          var d = qx * qx + qy * qy + qz * qz;
+          if (d < best) { best = d; bf = g.fr; }
+        }
+        if (best < 1) { L_prim = p; L_q = Math.sqrt(best); L_fr = bf; return p.t; }
+      }
+    }
+    return cs.bg;
+  }
+  function structAt(cs, p) { lookup(cs, p[0], p[1], p[2]); return L_prim ? L_prim.id : (L_depth > 0 ? 'bg' : null); }
+  function tissueAt(cs, p) { return lookup(cs, p[0], p[1], p[2]); }
+
+  /* ---------- géométrie de la sonde ---------- */
+  function probeFrame(sc, pose) {
+    var a = pose.a * Math.PI / 180, rx = sc.rx, ry = sc.ry;
+    var P = [rx * Math.sin(a), ry * (1 - Math.cos(a)), pose.z];
+    var n = norm([-Math.sin(a) / rx, Math.cos(a) / ry, 0]);
+    var tx = norm([rx * Math.cos(a), ry * Math.sin(a), 0]), tz = [0, 0, 1];
+    var th = pose.rot * Math.PI / 180, c = Math.cos(th), s = Math.sin(th);
+    var u = [c * tx[0] + s * tz[0], c * tx[1] + s * tz[1], c * tx[2] + s * tz[2]];
+    var w = [-s * tx[0] + c * tz[0], -s * tx[1] + c * tz[1], -s * tx[2] + c * tz[2]];
+    var al = (pose.tilt || 0) * Math.PI / 180, ca = Math.cos(al), sa = Math.sin(al);
+    var d = [ca * n[0] + sa * w[0], ca * n[1] + sa * w[1], ca * n[2] + sa * w[2]];
+    var w2 = [ca * w[0] - sa * n[0], ca * w[1] - sa * n[1], ca * w[2] - sa * n[2]];
+    var be = (pose.heel || 0) * Math.PI / 180, cb = Math.cos(be), sb = Math.sin(be);
+    var d2 = [cb * d[0] + sb * u[0], cb * d[1] + sb * u[1], cb * d[2] + sb * u[2]];
+    var u2 = [cb * u[0] - sb * d[0], cb * u[1] - sb * d[1], cb * u[2] - sb * d[2]];
+    var pr = (pose.press || 0) * 2.5;
+    P = [P[0] + n[0] * pr, P[1] + n[1] * pr, P[2] + n[2] * pr];
+    return { P: P, u: u2, d: d2, w: w2, n: n };
+  }
+  /* coordonnées dans le plan (lat, prof, hors-plan) d'un point du monde */
+  function toPlane(fr, q) {
+    var v = [q[0] - fr.P[0], q[1] - fr.P[1], q[2] - fr.P[2]];
+    return [v[0] * fr.u[0] + v[1] * fr.u[1] + v[2] * fr.u[2], v[0] * fr.d[0] + v[1] * fr.d[1] + v[2] * fr.d[2], v[0] * fr.w[0] + v[1] * fr.w[1] + v[2] * fr.w[2]];
+  }
+  function fromPlane(fr, lat, dep) {
+    return [fr.P[0] + lat * fr.u[0] + dep * fr.d[0], fr.P[1] + lat * fr.u[1] + dep * fr.d[1], fr.P[2] + lat * fr.u[2] + dep * fr.d[2]];
+  }
+  /* (lat, prof) → (faisceau, échantillon) */
+  function toBeam(pb, depthMM, lat, dep) {
+    if (pb.cvx) {
+      var g = Math.atan2(lat, dep + pb.R), r = Math.sqrt(lat * lat + (dep + pb.R) * (dep + pb.R)) - pb.R;
+      return [(g / pb.fov + 0.5) * NB, r / depthMM * NS];
+    }
+    return [(lat / pb.W + 0.5) * NB, dep / depthMM * NS];
+  }
+
+  var refl = new Float32Array(NB * NS), tmp = new Float32Array(NB * NS);
+  var spk = new Float32Array(NB * NS), sidB = new Uint8Array(NB * NS), tisB = new Uint8Array(NB * NS), dopB = new Float32Array(NB * NS);
+
+  /* ---------- rendu d'une coupe ---------- */
+  function render(cs, pose, opt) {
+    opt = opt || {};
+    var pb = PROBES[pose.probe || 'lin'], fr = probeFrame(cs.scene, pose);
+    var D = pose.depth, dr = D / NS, freq = pose.freq || pb.f0;
+    var cell = 0.10 + 1.15 / freq, ic = 1 / cell;
+    var P = fr.P, u = fr.u, dd = fr.d;
+    for (var i = 0; i < NB; i++) {
+      var ox, oy, oz, bx, by, bz;
+      if (pb.cvx) {
+        var g = ((i + 0.5) / NB - 0.5) * pb.fov, sg = Math.sin(g), cg = Math.cos(g);
+        bx = sg * u[0] + cg * dd[0]; by = sg * u[1] + cg * dd[1]; bz = sg * u[2] + cg * dd[2];
+        ox = P[0] + pb.R * (sg * u[0] + (cg - 1) * dd[0]); oy = P[1] + pb.R * (sg * u[1] + (cg - 1) * dd[1]); oz = P[2] + pb.R * (sg * u[2] + (cg - 1) * dd[2]);
+      } else {
+        var lat = ((i + 0.5) / NB - 0.5) * pb.W;
+        bx = dd[0]; by = dd[1]; bz = dd[2];
+        ox = P[0] + lat * u[0]; oy = P[1] + lat * u[1]; oz = P[2] + lat * u[2];
+      }
+      var trans = 1, enh = 0, prev = null, prevT = -1, boneRun = 0, entered = false;
+      for (var j = 0; j < NS; j++) {
+        var r = (j + 0.5) * dr, x = ox + r * bx, y = oy + r * by, z = oz + r * bz;
+        var t = lookup(cs, x, y, z), pr = L_prim, q = L_q, F = L_fr, idx = j * NB + i;
+        sidB[idx] = pr ? pr.sid : 0; tisB[idx] = t; dopB[idx] = 0;
+        if (t === 0) { spk[idx] = 1; refl[idx] = entered ? 0.02 * trans : 0; if (entered) trans *= 0.2; prev = null; prevT = 0; continue; }
+        entered = true;
+        var fdot = bx * F.f[0] + by * F.f[1] + bz * F.f[2];
+        var ang = Math.asin(fdot < 0 ? Math.min(1, -fdot) : Math.min(1, fdot)) * 57.2958;
+        var s = x * F.f[0] + y * F.f[1] + z * F.f[2], t1 = x * F.e1[0] + y * F.e1[1] + z * F.e1[2], t2 = x * F.e2[0] + y * F.e2[1] + z * F.e2[2];
+        if (pr && pr.slide) s += pr.slide;
+        var e = 0.3, an;
+        switch (t) {
+          case 1: e = 0.82; break;
+          case 2: e = 0.11 + 0.06 * vn(x * 1.3, y * 1.3, z * 1.3) + 0.5 * (1 - sstep(0.0, 0.07, Math.abs(vn(x * 0.09, y * 0.55 + 9, z * 0.09) - 0.5))); break;
+          case 3:
+            an = 0.55 + 0.45 * Math.exp(-(ang * ang) / 1600);
+            e = 0.085 + 0.05 * vn(s * 0.4, t1 * 2.4, t2 * 2.4)
+              + an * (0.3 * (1 - sstep(0.0, 0.05, Math.abs(vn(s * 0.016, t1 * 0.3, t2 * 0.3) - 0.5)))
+              + 0.42 * sstep(0.63, 0.76, vn(s * 0.045, t1 * 2.3, t2 * 2.3)));
+            break;
+          case 4: case 5:
+            an = 0.18 + 0.82 * Math.exp(-(ang * ang) / (t === 4 ? 330 : 400));
+            e = (0.38 + 0.62 * vn(s * 0.09, t1 * 3.4, t2 * 3.4)) * (t === 4 ? 0.95 : 0.82) * an;
+            if (q > 0.9) e = Math.max(e, 0.62 * an);
+            break;
+          case 6:
+            an = 0.5 + 0.5 * Math.exp(-(ang * ang) / 700);
+            var cw = Math.max(0.42, (pr.ry || 1) * 0.36);
+            var wob = 0.5 * (vn(s * 0.07, 3, 5) - 0.5);
+            e = (worley((t1 + wob) / cw, (t2 + wob) / cw) < 0.34 ? 0.13 : 0.74) * an;
+            if (q > 0.86) e = 0.82 * an;
+            e *= pr.dark;
+            break;
+          case 7:
+            if (prevT !== 7) boneRun = 0;
+            boneRun += dr;
+            e = boneRun < 0.55 ? 1.25 : 0.05;
+            break;
+          case 8: e = 0.035; break;
+          case 9: e = 0.012 + 0.012 * vn(x * 2, y * 2, z * 2); enh += dr * 0.045; break;
+          case 10: e = q > 0.5 ? 0.6 : 0.07; if (q <= 0.5) enh += dr * 0.03; break;
+          case 11: e = q > 0.8 ? 0.72 : 0.02; if (q <= 0.8) dopB[idx] = -fdot * pr.flow * 2 + (fdot === 0 ? 1e-6 : 0); break;
+          case 12: e = q > 0.88 ? 0.5 : 0.022; if (q <= 0.88) dopB[idx] = (-fdot * pr.flow * 2 || 1e-6) + 10; break;
+          case 13: if (prevT !== 13) boneRun = 0; boneRun += dr; e = boneRun < 0.9 ? 1.3 : 0.12; break;
+          case 14: e = 0.6 + 0.12 * vn(x * 1.5, y * 1.5, z * 1.5); break;
+          case 15: e = 0.17 + 0.1 * vn(x * 0.8, y * 0.8, z * 0.8) + 0.3 * (1 - sstep(0.0, 0.06, Math.abs(vn(x * 0.13, y * 0.5, z * 0.13) - 0.5))); break;
+          case 16: e = 0.27 + 0.14 * vn(x * 0.7, y * 0.7, z * 0.7); break;
+          case 17: e = 0.27 + 0.14 * vn(x * 0.7, y * 0.7, z * 0.7); if (vn(x * 1.6, y * 1.6, z * 1.6) > 0.56) dopB[idx] = 30; break;
+        }
+        if (t === 11 && q <= 0.8 && dopB[idx] === 0) dopB[idx] = 1e-6;
+        /* interface entre deux structures : fascia, épimysium, périoste */
+        if (pr !== prev && prevT > 0 && t !== 7 && prevT !== 7) {
+          var soft = (t === 3 || t === 2 || t === 15 || t === 16) && (prevT === 3 || prevT === 2 || prevT === 15 || prevT === 1);
+          if (soft) e = Math.max(e, 0.66);
+        }
+        var sp = h3(Math.floor(x * ic), Math.floor(y * ic), Math.floor(z * ic));
+        spk[idx] = 0.3 + 1.4 * sp * (0.5 + 0.5 * h3(Math.floor(x * ic * 1.7), Math.floor(y * ic * 1.7), Math.floor(z * ic * 1.7) + 9)) * 1.33;
+        refl[idx] = e * trans * (1 + enh);
+        if (t === 7 && boneRun >= 0.55) trans = Math.min(trans, 0.035);
+        if (t === 13 && boneRun >= 0.9) trans = Math.min(trans, 0.16);
+        if (enh > 0.7) enh = 0.7;
+        if (t !== 9 && t !== 10 && t !== 11 && t !== 12) enh *= Math.exp(-dr * 0.012);
+        prev = pr; prevT = t;
+      }
+    }
+    /* résolution latérale : flou dépendant de la distance à la focale */
+    var foc = pose.focus == null ? D * 0.5 : pose.focus;
+    for (j = 0; j < NS; j++) {
+      var dep = (j + 0.5) * dr;
+      var hw = Math.min(7, Math.round(0.6 + Math.abs(dep - foc) / D * 5.5 * (pb.cvx ? 1.2 : 1) * Math.sqrt(12 / Math.max(3, freq)) * (pb.cvx ? 0.55 : 1)));
+      var row = j * NB;
+      if (hw < 1) { for (i = 0; i < NB; i++) tmp[row + i] = refl[row + i]; continue; }
+      var acc = 0, cnt = 0;
+      for (i = -hw; i <= hw; i++) { if (i >= 0 && i < NB) { acc += refl[row + i]; cnt++; } }
+      for (i = 0; i < NB; i++) {
+        tmp[row + i] = acc / cnt;
+        var out = i - hw, inn = i + hw + 1;
+        if (out >= 0) { acc -= refl[row + out]; cnt--; }
+        if (inn < NB) { acc += refl[row + inn]; cnt++; }
+      }
+    }
+    for (i = 0; i < NB * NS; i++) refl[i] = tmp[i] * (spk[i] || 1);
+    if (opt.needle && opt.needle.len > 0) drawNeedle(pb, fr, D, opt.needle, opt.steer);
+    return { refl: refl, sid: sidB, tis: tisB, dop: dopB, frame: fr, probe: pb, NB: NB, NS: NS };
+  }
+
+  /* aiguille : visible seulement là où elle traverse l'épaisseur de coupe */
+  function drawNeedle(pb, fr, D, nd, steer) {
+    var dir = nd.dir, e0 = nd.entry, step = 0.12, n = Math.floor(nd.len / step);
+    var dr = D / NS, vis = { inPlane: 0, total: 0, tip: false };
+    var cosb = dir[0] * fr.d[0] + dir[1] * fr.d[1] + dir[2] * fr.d[2];
+    var spec = Math.sqrt(Math.max(0, 1 - cosb * cosb));           /* perpendiculaire au faisceau = spéculaire */
+    var bright = steer ? Math.max(0.9, spec) : (0.22 + 0.78 * Math.pow(spec, 3));
+    for (var k = 0; k <= n; k++) {
+      var l = k * step, q = [e0[0] + dir[0] * l, e0[1] + dir[1] * l, e0[2] + dir[2] * l];
+      var pc = toPlane(fr, q);
+      vis.total++;
+      if (Math.abs(pc[2]) > 0.75 || pc[1] < 0) continue;
+      vis.inPlane++;
+      var bs = toBeam(pb, D, pc[0], pc[1]), bi = Math.round(bs[0]), sj = Math.round(bs[1]);
+      if (bi < 0 || bi >= NB || sj < 0 || sj >= NS) continue;
+      var tip = (k >= n - 3);
+      if (tip) vis.tip = true;
+      var b = (tip ? 1.5 : 1.15) * bright * (1 - Math.abs(pc[2]) / 0.9);
+      for (var w = 0; w < 2; w++) { var id = (sj + w) * NB + bi; if (sj + w < NS && refl[id] < b) refl[id] = b; }
+      /* réverbération sous l'aiguille */
+      var gap = Math.max(3, Math.round(0.45 / dr));
+      for (var m = 1; m <= 5; m++) {
+        var jj = sj + m * gap; if (jj >= NS) break;
+        var rb = b * 0.42 * Math.pow(0.6, m - 1), id2 = jj * NB + bi;
+        if (refl[id2] < rb) refl[id2] = rb;
+      }
+    }
+    nd.vis = vis;
+  }
+
+  /* ---------- conversion vers l'image affichée ---------- */
+  function makeMap(pb, D, W, H) {
+    var map = new Int32Array(W * H), fb = new Float32Array(W * H), fs = new Float32Array(W * H), wmm, hmm, top = 0;
+    if (pb.cvx) { var hf = pb.fov / 2; wmm = 2 * (pb.R + D) * Math.sin(hf); top = pb.R * (1 - Math.cos(hf)); hmm = D + top * 0; }
+    else { wmm = pb.W; hmm = D; }
+    var sc = Math.min(W / wmm, H / hmm), x0 = W / 2, y0 = pb.cvx ? 2 : 0;
+    for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) {
+      var lat = (x + 0.5 - x0) / sc, dep = (y + 0.5 - y0) / sc - (pb.cvx ? 0 : 0);
+      var k = -1;
+      if (pb.cvx) {
+        var g = Math.atan2(lat, dep + pb.R), r = Math.sqrt(lat * lat + (dep + pb.R) * (dep + pb.R)) - pb.R;
+        if (Math.abs(g) < pb.fov / 2 && r >= 0 && r < D) { k = Math.min(NS - 1, Math.floor(r / D * NS)) * NB + Math.min(NB - 1, Math.floor((g / pb.fov + 0.5) * NB)); fb[y * W + x] = (g / pb.fov + 0.5) * NB - 0.5; fs[y * W + x] = r / D * NS - 0.5; }
+      } else if (Math.abs(lat) < pb.W / 2 && dep >= 0 && dep < D) {
+        k = Math.min(NS - 1, Math.floor(dep / D * NS)) * NB + Math.min(NB - 1, Math.floor((lat / pb.W + 0.5) * NB));
+        fb[y * W + x] = (lat / pb.W + 0.5) * NB - 0.5; fs[y * W + x] = dep / D * NS - 0.5;
+      }
+      map[y * W + x] = k;
+    }
+    return { map: map, fb: fb, fs: fs, sc: sc, x0: x0, y0: y0, W: W, H: H, cvx: pb.cvx, R: pb.R || 0, D: D };
+  }
+  /* pixel écran → (lat, prof) en mm */
+  function pxToMM(mp, x, y) { return [(x - mp.x0) / mp.sc, (y - mp.y0) / mp.sc]; }
+  function mmToPx(mp, lat, dep) { return [mp.x0 + lat * mp.sc, mp.y0 + dep * mp.sc]; }
+  function sampleDepth(mp, k) { return (Math.floor(k / NB) + 0.5) / NS * mp.D; }
+
+  var OVC = [null, [255, 196, 160], [250, 214, 110], [226, 92, 92], [120, 220, 255], [150, 190, 255], [255, 230, 60], [240, 240, 240], [120, 255, 220], [70, 150, 255], [70, 150, 255], [255, 70, 70], [80, 110, 255], [255, 255, 255], [200, 170, 255], null, [255, 150, 90], [255, 150, 90]];
+
+  /* composition finale : gain, TGC, atténuation, plage dynamique, calque couleur, Doppler */
+  function blit(mp, out, s, t) {
+    var map = mp.map, FB = mp.fb, FS = mp.fs, n = map.length, D = mp.D;
+    var gain = 0.35 + s.gain * 2.6, gamma = 0.42 + (1 - s.dr) * 0.5;
+    var att = (s.freq || 12) * 0.021 / 10;
+    var tgc = s.tgc || [1, 1, 1, 1, 1, 1], nt = tgc.length - 1;
+    var ov = s.overlay, hl = s.hl == null ? -1 : s.hl;
+    var dop = s.doppler, roi = s.roi, dg = s.dgain == null ? 0.5 : s.dgain;
+    var pulse = 0.35 + 0.65 * Math.pow(Math.max(0, Math.sin(t * 6.6)), 2.2);
+    var W = mp.W, noiseF = (s.gain > 0.62 ? (s.gain - 0.62) * 0.5 : 0) + 0.012;
+    var seed = (t * 60) | 0;
+    for (var p = 0; p < n; p++) {
+      var k = map[p], o = p * 4;
+      if (k < 0) { out[o] = out[o + 1] = out[o + 2] = 0; out[o + 3] = 255; continue; }
+      var dep = (Math.floor(k / NB) + 0.5) / NS, dmm = dep * D;
+      var tg = dep * nt, ti = Math.min(nt - 1, Math.floor(tg)), tf = tg - ti;
+      var g = gain * (tgc[ti] + (tgc[ti + 1] - tgc[ti]) * tf) * Math.exp(-att * dmm);
+      var rn = h3(p, seed, 3);
+      var bf = FB[p], sf = FS[p], b0 = bf < 0 ? 0 : bf > NB - 2 ? NB - 2 : bf | 0, s0 = sf < 0 ? 0 : sf > NS - 2 ? NS - 2 : sf | 0;
+      var tx = bf - b0, ty = sf - s0; tx = tx < 0 ? 0 : tx > 1 ? 1 : tx; ty = ty < 0 ? 0 : ty > 1 ? 1 : ty;
+      var i0 = s0 * NB + b0, ra = refl[i0] + (refl[i0 + 1] - refl[i0]) * tx, rb = refl[i0 + NB] + (refl[i0 + NB + 1] - refl[i0 + NB]) * tx;
+      var v = (ra + (rb - ra) * ty) * g * (0.94 + 0.12 * rn) + noiseF * rn * gain * (0.4 + dep);
+      v = v <= 0 ? 0 : Math.pow(v > 1.6 ? 1.6 : v, gamma) * 205;
+      if (v > 255) v = 255;
+      var R = v, G = v, B = v * 1.02;
+      var ts = tisB[k];
+      if (ov) { var c = OVC[ts]; if (c) { R = R * 0.5 + c[0] * 0.4; G = G * 0.5 + c[1] * 0.4; B = B * 0.5 + c[2] * 0.4; } }
+      if (hl >= 0 && sidB[k] === hl) { R = R * 0.55 + 255 * 0.45; G = G * 0.55 + 190 * 0.45; B = B * 0.55 + 40 * 0.45; }
+      if (dop) {
+        var px = (p % W) / W, py = ((p / W) | 0) / mp.H;
+        if (px > roi[0] && px < roi[2] && py > roi[1] && py < roi[3]) {
+          var dv = dopB[k], col = 0, isV = false, hy = false;
+          if (dv >= 25) { hy = true; col = (h3(k, (t * 8) | 0, 5) < 0.3 + dg * 0.6) ? 0.8 : 0; }
+          else if (dv !== 0) { if (dv > 5) { isV = true; dv -= 10; } col = dv; }
+          var amp = Math.abs(col) * (isV ? 0.55 : pulse) * (0.4 + dg * 1.6);
+          if (dop === 'power') { amp = (col !== 0 ? Math.max(amp, 0.25 * (isV ? 0.6 : pulse) * (0.4 + dg * 1.6)) : 0); if (amp > 0.16) { var a2 = Math.min(1, amp * 1.6); R = 255; G = 120 + 110 * a2; B = 20; } }
+          else if (amp > 0.13) { var a3 = Math.min(1, amp * 1.5); if (col > 0) { R = 150 + 105 * a3; G = 40 + 150 * a3 * a3; B = 20; } else { R = 20; G = 60 + 140 * a3 * a3; B = 150 + 105 * a3; } }
+          if (dg > 0.8 && h3(p, seed, 11) < (dg - 0.8) * 0.9) { if (h3(p, seed, 17) > 0.5) { R = 230; G = 60; B = 30; } else { R = 30; G = 80; B = 230; } }
+          void hy;
+        }
+      }
+      out[o] = R; out[o + 1] = G; out[o + 2] = B; out[o + 3] = 255;
+    }
+  }
+
+  /* centroïdes des structures à l'écran (étiquettes, quiz) */
+  function centroids(mp, cs) {
+    var n = cs.ids.length, sx = new Float64Array(n), sy = new Float64Array(n), ct = new Int32Array(n), map = mp.map, W = mp.W;
+    for (var p = 0; p < map.length; p += 3) { var k = map[p]; if (k < 0) continue; var s = sidB[k]; if (!s || refl[k] < 0.004 && tisB[k] !== 7) continue; sx[s] += p % W; sy[s] += (p / W) | 0; ct[s]++; }
+    var res = [];
+    for (var i = 1; i < n; i++) if (ct[i] > 14) res.push({ id: cs.ids[i], sid: i, x: sx[i] / ct[i], y: sy[i] / ct[i], n: ct[i] * 3 });
+    return res;
+  }
+  function pick(mp, x, y) { var k = mp.map[(y | 0) * mp.W + (x | 0)]; return k < 0 ? -1 : sidB[k]; }
+
+  /* ---------- aiguille : géométrie et analyse du trajet ---------- */
+  function needleFromPose(sc, pose, nd) {
+    var fr = probeFrame(sc, pose), pb = PROBES[pose.probe || 'lin'];
+    var ang = nd.angle * Math.PI / 180, entry, dir;
+    if (nd.mode === 'in') {
+      var lat = nd.side * (pb.W / 2 + nd.dist);
+      entry = fromPlane(fr, lat, 0);
+      dir = [-nd.side * Math.cos(ang) * fr.u[0] + Math.sin(ang) * fr.d[0], -nd.side * Math.cos(ang) * fr.u[1] + Math.sin(ang) * fr.d[1], -nd.side * Math.cos(ang) * fr.u[2] + Math.sin(ang) * fr.d[2]];
+    } else {
+      entry = [fr.P[0] + nd.side * nd.dist * fr.w[0], fr.P[1] + nd.side * nd.dist * fr.w[1], fr.P[2] + nd.side * nd.dist * fr.w[2]];
+      dir = [-nd.side * Math.cos(ang) * fr.w[0] + Math.sin(ang) * fr.d[0], -nd.side * Math.cos(ang) * fr.w[1] + Math.sin(ang) * fr.d[1], -nd.side * Math.cos(ang) * fr.w[2] + Math.sin(ang) * fr.d[2]];
+    }
+    /* recule le point d'entrée jusqu'à la peau le long de l'axe de l'aiguille */
+    dir = norm(dir);
+    var cs0 = { prims: [], rx: sc.rx, ry: sc.ry, hl: sc.L / 2, bg: 15 };
+    var e = entry.slice(), guard = 0;
+    while (lookup(cs0, e[0], e[1], e[2]) !== 0 && guard++ < 400) { e[0] -= dir[0] * 0.25; e[1] -= dir[1] * 0.25; e[2] -= dir[2] * 0.25; }
+    guard = 0;
+    while (lookup(cs0, e[0], e[1], e[2]) === 0 && guard++ < 400) { e[0] += dir[0] * 0.25; e[1] += dir[1] * 0.25; e[2] += dir[2] * 0.25; }
+    return { entry: e, dir: dir };
+  }
+  function needleTip(nd) { return [nd.entry[0] + nd.dir[0] * nd.len, nd.entry[1] + nd.dir[1] * nd.len, nd.entry[2] + nd.dir[2] * nd.len]; }
+  function needlePath(cs, nd) {
+    var seen = [], last = null;
+    for (var l = 0; l <= nd.len; l += 0.2) {
+      var id = structAt(cs, [nd.entry[0] + nd.dir[0] * l, nd.entry[1] + nd.dir[1] * l, nd.entry[2] + nd.dir[2] * l]);
+      if (id && id !== last) { if (seen.indexOf(id) < 0) seen.push(id); last = id; }
+    }
+    return seen;
+  }
+
+  var E = { TI: TI, NB: NB, NS: NS, PROBES: PROBES, compile: compile, render: render, makeMap: makeMap, blit: blit, centroids: centroids, pick: pick,
+    probeFrame: probeFrame, toPlane: toPlane, fromPlane: fromPlane, pxToMM: pxToMM, mmToPx: mmToPx, structAt: structAt, tissueAt: tissueAt,
+    needleFromPose: needleFromPose, needleTip: needleTip, needlePath: needlePath, h3: h3, sampleDepth: sampleDepth };
+  if (typeof module !== 'undefined' && module.exports) module.exports = E; else root.SIMENG = E;
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+<script>
+/* PhysioSonoSim — interface, vue 3D, modes pédagogiques. */
+(function () {
+  'use strict';
+  const E = window.SIMENG, D = window.SIMDATA, THREE = window.THREE;
+  const $ = (id) => document.getElementById(id);
+  const MARK = { shoulder: [26, 25], carpal: [17, 63], elbow: [21, 45], knee: [33, 88], achilles: [33, 111], forearm: [19, 54], calf: [47, 100] };
+
+  /* ───────── textes de l'interface ───────── */
+  const TX = {
+    explore: ['Explorer', 'Explore'], guided: ['Gestes guidés', 'Guided procedures'], tox: ['Spasticité', 'Spasticity'], quiz: ['Quiz', 'Quiz'],
+    lessons: ['Artefacts et pièges', 'Artefacts & pitfalls'], atlas: ['Images réelles', 'Real images'], progress: ['Progrès', 'Progress'],
+    t_guide: ['Guide', 'Guide'], t_probe: ['Sonde', 'Probe'], t_image: ['Image', 'Image'], t_doppler: ['Doppler', 'Doppler'], t_needle: ['Aiguille', 'Needle'], t_scene: ['Anatomie', 'Anatomy'],
+    freeze: ['Gel', 'Freeze'], dist: ['Distance', 'Distance'], area: ['Aire', 'Area'], names: ['Noms', 'Labels'], overlay: ['Calque', 'Overlay'], capture: ['Capture', 'Capture'],
+    probeType: ['Type de sonde', 'Probe type'], slideT: ['Glisser transversal', 'Slide across'], slideL: ['Glisser longitudinal', 'Slide along'], rot: ['Rotation', 'Rotation'],
+    tilt: ['Bascule', 'Tilt'], heel: ['Talon-pointe', 'Heel-toe'], press: ['Pression', 'Pressure'], perp: ['Perpendiculaire', 'Perpendicular'], rot90: ['Tourner de 90°', 'Rotate 90°'],
+    depth: ['Profondeur', 'Depth'], gain: ['Gain', 'Gain'], freq: ['Fréquence', 'Frequency'], focus: ['Focale', 'Focus'], dr: ['Plage dynamique', 'Dynamic range'], tgc: ['TGC (proche → loin)', 'TGC (near → far)'],
+    optimise: ['Vérifier mes réglages', 'Check my settings'], preset: ['Préréglage de la vue', 'View preset'],
+    dOff: ['Arrêt', 'Off'], dColor: ['Couleur', 'Colour'], dPower: ['Puissance', 'Power'], dgain: ['Gain Doppler', 'Doppler gain'],
+    dHint: ['Fais glisser la boîte sur l\'image. En petit axe strict, le flux est perpendiculaire au faisceau : bascule la sonde pour voir la couleur.', 'Drag the box on the image. In a strict short axis flow is perpendicular to the beam: tilt the probe to see colour.'],
+    inPlane: ['Dans le plan', 'In-plane'], outPlane: ['Hors du plan', 'Out-of-plane'], side: ['Côté d\'entrée', 'Entry side'], sideR: ['Droite de l\'écran', 'Screen right'], sideL: ['Gauche de l\'écran', 'Screen left'],
+    sideF: ['Devant le plan', 'In front of plane'], sideB: ['Derrière le plan', 'Behind plane'],
+    ndist: ['Distance à la sonde', 'Distance from probe'], nangle: ['Angle', 'Angle'], nlen: ['Avancée', 'Advance'], nmax: ['Longueur d\'aiguille', 'Needle length'],
+    steer: ['Inclinaison du faisceau', 'Beam steering'], inject: ['Injecter 0,5 mL', 'Inject 0.5 mL'], withdraw: ['Retirer / rediriger', 'Withdraw / redirect'], stim: ['Stimuler', 'Stimulate'],
+    tip: ['Pointe', 'Tip'], tipOut: ['hors de la peau', 'outside the skin'], locked: ['Aiguille engagée : retire-la pour changer le trajet.', 'Needle engaged: withdraw it to change the path.'],
+    crossed: ['Structures traversées', 'Structures crossed'], visIn: ['pointe visible dans le plan', 'tip visible in plane'], visOut: ['pointe hors du plan', 'tip out of plane'],
+    patho: ['Pathologie', 'Pathology'], normal: ['Normal', 'Normal'], motion: ['Manœuvre', 'Manoeuvre'], layers: ['Couches 3D', '3D layers'],
+    l_muscle: ['Muscles', 'Muscles'], l_tendon: ['Tendons, bourses, graisse', 'Tendons, bursae, fat'], l_bone: ['Os et cartilage', 'Bone & cartilage'], l_artery: ['Artères', 'Arteries'], l_vein: ['Veines', 'Veins'], l_nerve: ['Nerfs', 'Nerves'],
+    skin_semi: ['Peau : semi', 'Skin: semi'], skin_off: ['Peau : masquée', 'Skin: hidden'], skin_on: ['Peau : opaque', 'Skin: opaque'],
+    f_probe: ['1 doigt : sonde', '1 finger: probe'], f_cam: ['1 doigt : caméra', '1 finger: camera'], recenter: ['Recentrer', 'Recentre'],
+    views: ['Vues standard', 'Standard views'], see: ['Structures à identifier', 'Structures to identify'], realRefs: ['Comparer avec des images réelles', 'Compare with real images'],
+    target: ['Geste', 'Procedure'], goView: ['Placer la sonde', 'Place the probe'], prepNeedle: ['Préparer l\'aiguille', 'Set up the needle'], showTarget: ['Montrer la cible', 'Show the target'],
+    exam: ['Mode examen', 'Exam mode'], examOn: ['Examen en cours : sans fantôme, sans calque, chronométré.', 'Exam running: no ghost, no overlay, timed.'], restart: ['Recommencer', 'Restart'],
+    pitfalls: ['Pièges', 'Pitfalls'], unvalidated: ['contenu à valider', 'unvalidated content'], align: ['Alignement de la sonde', 'Probe alignment'],
+    c1: ['Sonde alignée sur le fantôme (≥ 95 %)', 'Probe aligned with the ghost (≥ 95%)'], c2: ['Pointe de l\'aiguille visible dans le plan', 'Needle tip visible in plane'],
+    c3: ['Pointe dans la cible', 'Tip in the target'], c4: ['Aucune structure à risque traversée', 'No at-risk structure crossed'], c5: ['Injection réalisée', 'Injection done'],
+    success: ['Geste réussi', 'Procedure successful'], fail: ['Cible manquée', 'Target missed'], score: ['Score', 'Score'],
+    r_hit: ['Structure à risque traversée', 'At-risk structure crossed'], r_redir: ['redirection(s)', 'redirection(s)'], r_vis: ['Pointe non visible au moment de l\'injection', 'Tip not visible at injection'],
+    r_align: ['Sonde non alignée sur la vue de référence', 'Probe not aligned with the reference view'], r_time: ['Temps', 'Time'], r_tipin: ['L\'injectat a été déposé dans', 'Injectate was deposited in'],
+    patterns: ['Patron clinique', 'Clinical pattern'], muscles: ['Muscles candidats', 'Candidate muscles'], soon: ['à venir', 'coming'], plan: ['Plan d\'injection', 'Injection plan'],
+    p_muscle: ['Muscle', 'Muscle'], p_sites: ['Sites', 'Sites'], p_dose: ['Dose (à saisir)', 'Dose (enter yourself)'], p_note: ['Aucune dose n\'est proposée par l\'application.', 'The app never suggests a dose.'],
+    stimOk: ['Contraction', 'Twitch'], stimNo: ['Pas de réponse : la pointe n\'est pas dans un muscle.', 'No response: the tip is not in a muscle.'],
+    q_start: ['Nouvelle question', 'New question'], q_what: ['Quelle est la structure pointée ?', 'Which structure is marked?'], q_right: ['Bonne réponse', 'Correct'], q_wrong: ['Réponse', 'Answer'],
+    q_all: ['Toutes les régions', 'All regions'], q_stats: ['bonnes réponses', 'correct'],
+    a_intro: ['Aucune image réelle n\'est fournie avec l\'application : les banques d\'images ne sont pas libres de droits pour la plupart. Importe tes propres images (dé-identifiées) pour les comparer à la simulation ; elles restent sur cet appareil.',
+              'No real image ships with the app: most image banks are not freely licensed. Import your own (de-identified) images to compare with the simulation; they stay on this device.'],
+    a_import: ['Importer des images', 'Import images'], a_mine: ['Mes images pour cette région', 'My images for this region'], a_none: ['Aucune image pour cette région.', 'No image for this region yet.'],
+    a_links: ['Banques d\'images en ligne', 'Online image banks'], a_del: ['Supprimer', 'Delete'], a_close: ['Fermer', 'Close'], a_saved: ['Capture enregistrée dans « Images réelles »', 'Capture saved under "Real images"'],
+    a_deid: ['Retire nom, date de naissance et numéro de dossier avant d\'importer.', 'Remove name, date of birth and chart number before importing.'],
+    pr_best: ['Meilleur score', 'Best score'], pr_n: ['Essais', 'Attempts'], pr_quiz: ['Quiz', 'Quiz'], pr_reset: ['Effacer ma progression', 'Erase my progress'], pr_sure: ['Confirmer l\'effacement', 'Confirm erase'], pr_none: ['—', '—'],
+    sp_t: ['Outil pédagogique', 'Educational tool'], sp_p: ['PhysioSonoSim est un simulateur d\'apprentissage. Les images sont synthétiques et l\'anatomie est simplifiée. Il ne remplace ni la formation supervisée ni le jugement clinique, et ne propose aucune dose.',
+      'PhysioSonoSim is a learning simulator. Images are synthetic and the anatomy is simplified. It replaces neither supervised training nor clinical judgement, and it never suggests a dose.'],
+    sp_n: ['Les contenus marqués « à valider » n\'ont pas encore été relus par un clinicien.', 'Content flagged "unvalidated" has not yet been reviewed by a clinician.'], sp_ok: ['Commencer', 'Start'],
+    o_ok: ['Réglages cohérents pour cette vue.', 'Settings are consistent for this view.'],
+    o_deep: ['Profondeur trop grande : la zone utile est écrasée en haut de l\'écran. Vise environ ', 'Depth too large: the useful area is squeezed at the top. Aim for about '],
+    o_shallow: ['Profondeur trop faible : les repères profonds sont coupés. Vise environ ', 'Depth too small: deep landmarks are cut off. Aim for about '],
+    o_focus: ['Focale mal placée : mets-la à la hauteur de la structure cible.', 'Focus misplaced: set it at the level of the target structure.'],
+    o_gainLo: ['Gain trop bas : l\'image est sous-exposée.', 'Gain too low: the image is under-exposed.'], o_gainHi: ['Gain trop élevé : bruit et perte de contraste.', 'Gain too high: noise and loss of contrast.'],
+    o_fHi: ['Fréquence trop haute pour cette profondeur : le faisceau est atténué avant la cible.', 'Frequency too high for this depth: the beam is attenuated before the target.'],
+    o_fLo: ['Fréquence basse pour une cible superficielle : tu perds de la résolution.', 'Low frequency for a superficial target: you lose resolution.'],
+    o_probe: ['Sonde peu adaptée à cette vue. Sonde suggérée : ', 'Probe poorly suited to this view. Suggested probe: '],
+    o_tilt: ['La sonde n\'est pas perpendiculaire : attention à l\'anisotropie des tendons et des nerfs.', 'The probe is not perpendicular: beware of tendon and nerve anisotropy.'],
+    o_tgc: ['TGC très inégale : l\'image a des bandes claires ou sombres artificielles.', 'Very uneven TGC: the image shows artificial bright or dark bands.'],
+    cm: ['cm', 'cm'], lesson: ['Leçon', 'Lesson'], pick: ['Touche une structure sur l\'image pour l\'identifier.', 'Tap a structure on the image to identify it.']
+  };
+  const t = (k) => (TX[k] || [k, k])[S.lang === 'en' ? 1 : 0];
+  const L = (a) => a ? a[S.lang === 'en' ? 1 : 0] : '';
+  const N = (id) => L(D.NAMES[id]) || id;
+
+  /* ───────── stockage local (préférences et progression) ───────── */
+  let store = { lang: 'fr', labels: false, seen: false, best: {}, quiz: {}, plan: {} };
+  try { const s = JSON.parse(localStorage.getItem('pss1') || 'null'); if (s) store = Object.assign(store, s); } catch (e) { /* stockage indisponible */ }
+  const save = () => { try { localStorage.setItem('pss1', JSON.stringify(store)); } catch (e) { /* ignore */ } };
+
+  /* ───────── état ───────── */
+  const S = {
+    lang: store.lang, labels: store.labels, overlay: false, mode: 'explore', tab: 'guide',
+    scene: D.SCENES[0], view: null, pose: { a: 0, z: 0, rot: 0, tilt: 0, heel: 0, press: 0, probe: 'lin', depth: 35, freq: 14, focus: 16 },
+    gain: 0.5, dr: 0.5, tgc: [1, 1, 1, 1, 1, 1], doppler: null, roi: [0.3, 0.1, 0.7, 0.45], dgain: 0.5,
+    patho: null, motion: 0, freeze: false, tool: null, meas: null, hl: null, hlUntil: 0,
+    nd: { mode: 'in', side: 1, dist: 6, angle: 30, len: 0, max: 50, redir: 0, entry: null, dir: null, vis: null }, steer: false, blobs: [],
+    layers: { muscle: true, tendon: true, bone: true, artery: true, vein: true, nerve: true }, skin: 'semi', oneFinger: 'probe',
+    G: { target: null, exam: false, t0: 0, done: null, show: false }, Q: null, qAll: false, pat: 0, lessonTxt: null, big: false
+  };
+  let cs = null, mp = null, cents = [], csDirty = true, usDirty = true, mapDirty = true, meshDirty = true, d3Dirty = true, live = null;
+
+  const el = (tag, props, kids) => {
+    const e = document.createElement(tag);
+    if (props) for (const k in props) {
+      if (k === 'class') e.className = props[k]; else if (k === 'text') e.textContent = props[k]; else if (k === 'html') e.innerHTML = props[k];
+      else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), props[k]); else if (props[k] !== false && props[k] != null) e.setAttribute(k, props[k]);
+    }
+    (kids || []).forEach((c) => { if (c) e.appendChild(typeof c === 'string' ? document.createTextNode(c) : c); });
+    return e;
+  };
+  let toastT = 0;
+  const toast = (msg, ms) => { const x = $('toast'); x.textContent = msg; x.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { x.hidden = true; }, ms || 2600); };
+
+  /* ───────── scène / vue ───────── */
+  function setScene(id, viewId) {
+    S.scene = D.SCENES.find((s) => s.id === id) || D.SCENES[0];
+    if (S.G.target && S.scene.targets.indexOf(S.G.target) < 0) { S.G.target = null; S.G.done = null; }
+    S.patho = null; S.motion = 0; S.blobs = []; resetNeedle(true); S.meas = null; S.hl = null; S.doppler = null;
+    $('scene').value = S.scene.id;
+    applyView(S.scene.views.find((v) => v.id === viewId) || S.scene.views[0]);
+    csDirty = meshDirty = true; cam.reset(); drawMarker(); renderPanel();
+  }
+  function applyView(v, keepProbe) {
+    S.view = v;
+    const pb = E.PROBES[keepProbe ? S.pose.probe : v.probe];
+    S.pose = Object.assign({ tilt: 0, heel: 0, press: 0, probe: keepProbe ? S.pose.probe : v.probe, depth: v.depth, freq: pb.f0, focus: Math.round(v.depth * 0.45) }, v.pose);
+    S.gain = 0.5; S.dr = 0.5; S.tgc = [1, 1, 1, 1, 1, 1];
+    csDirty = usDirty = mapDirty = true;
+  }
+  function resetNeedle(hard) { const n = S.nd; if (n.len > 0 && !hard) n.redir++; n.len = 0; n.entry = n.dir = null; n.vis = null; if (hard) n.redir = 0; usDirty = true; d3Dirty = true; }
+  function lockNeedle() { const g = E.needleFromPose(S.scene, S.pose, S.nd); S.nd.entry = g.entry; S.nd.dir = g.dir; }
+
+  /* ───────── vue 3D ───────── */
+  const COL = { bone: 0xe6dcc3, cart: 0x9fd6e6, calc: 0xffffff, muscle: 0xb24a41, tendon: 0xe8e2d2, lig: 0xc5d3e8, nerve: 0xf2ce3c, artery: 0xdf3a2e, vein: 0x4470d6, bursa: 0x79c6ff, fluid: 0x79c6ff, fat: 0xe9cf86, fibro: 0xc9b6e8, tendinosis: 0xf09a5a, hyper: 0xff6a3a };
+  const CAT = { bone: 'bone', cart: 'bone', calc: 'bone', muscle: 'muscle', tendon: 'tendon', lig: 'tendon', bursa: 'tendon', fluid: 'tendon', fat: 'tendon', fibro: 'tendon', tendinosis: 'tendon', hyper: 'tendon', nerve: 'nerve', artery: 'artery', vein: 'vein' };
+  const V3 = (v) => new THREE.Vector3(v[0], -v[1], v[2]);
+  let renderer, scene3, camera, root3, skinMesh, probeG, beamMesh, needleG, ghostG, meshes = [];
+  const cam = {
+    th: 0.55, ph: 0.95, r: 200, tg: new THREE.Vector3(),
+    reset() { const s = S.scene; this.r = Math.max(s.rx * 4.6, s.L * 1.75); this.th = 0.75; this.ph = 0.95; this.tg.set(0, -s.ry * 0.45, S.pose.z || 0); d3Dirty = true; },
+    apply() { const sp = Math.sin(this.ph), p = camera.position; p.set(this.tg.x + this.r * sp * Math.sin(this.th), this.tg.y + this.r * Math.cos(this.ph), this.tg.z + this.r * sp * Math.cos(this.th)); camera.lookAt(this.tg); }
+  };
+  function tubeGeom(pts, rx, ry, rz, M) {
+    M = M || 18; const pos = [], idx = [], n = pts.length;
+    const dirs = [];
+    for (let i = 0; i < n; i++) { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)]; const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize(); dirs.push(d); }
+    for (let i = 0; i < n; i++) {
+      const d = dirs[i], ref = Math.abs(d.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+      const e1 = new THREE.Vector3().crossVectors(d, ref).normalize(), e2 = new THREE.Vector3().crossVectors(d, e1);
+      for (let j = 0; j < M; j++) { const a = j / M * Math.PI * 2, c = Math.cos(a), s = Math.sin(a); pos.push(pts[i][0] + rx * (c * e1.x + s * e2.x), -(pts[i][1] + ry * (c * e1.y + s * e2.y)), pts[i][2] + rz * (c * e1.z + s * e2.z)); }
+    }
+    /* extrémités arrondies : un point au bout de chaque côté */
+    const cap = (i, sgn) => { const d = dirs[i]; pos.push(pts[i][0] + sgn * d.x * rx * 0.9 * Math.abs(d.x) + sgn * d.x * 0, -(pts[i][1] + sgn * d.y * ry * 0.9), pts[i][2] + sgn * d.z * rz * 0.9); return pos.length / 3 - 1; };
+    for (let i = 0; i < n - 1; i++) for (let j = 0; j < M; j++) { const a = i * M + j, b = i * M + (j + 1) % M, c = a + M, d2 = b + M; idx.push(a, c, b, b, c, d2); }
+    const c0 = cap(0, -1), c1 = cap(n - 1, 1);
+    for (let j = 0; j < M; j++) { idx.push(c0, j, (j + 1) % M); idx.push(c1, (n - 1) * M + (j + 1) % M, (n - 1) * M + j); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
+  }
+  function shellGeom(p) {
+    const K = 22, pos = [], idx = [], ok = [];
+    for (let i = 0; i <= K; i++) for (let j = 0; j <= K; j++) {
+      const x = p.xr[0] + (p.xr[1] - p.xr[0]) * i / K, z = p.zr[0] + (p.zr[1] - p.zr[0]) * j / K;
+      const h = p.r1 * p.r1 - (x - p.c[0]) * (x - p.c[0]) - (z - p.c[2]) * (z - p.c[2]);
+      ok.push(h > 0); pos.push(x, -(p.c[1] - Math.sqrt(Math.max(0, h))), z);
+    }
+    for (let i = 0; i < K; i++) for (let j = 0; j < K; j++) { const a = i * (K + 1) + j, b = a + 1, c = a + K + 1, d = c + 1; if (ok[a] && ok[b] && ok[c] && ok[d]) idx.push(a, c, b, b, c, d); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
+  }
+  function init3D() {
+    renderer = new THREE.WebGLRenderer({ canvas: $('c3d'), antialias: true, alpha: false });
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); renderer.setClearColor(0x06090d);
+    scene3 = new THREE.Scene(); camera = new THREE.PerspectiveCamera(36, 1, 1, 3000);
+    scene3.add(new THREE.HemisphereLight(0xffffff, 0x30363f, 0.95));
+    const dl = new THREE.DirectionalLight(0xffffff, 0.55); dl.position.set(0.5, 1, 0.8); scene3.add(dl);
+    root3 = new THREE.Group(); scene3.add(root3);
+    probeG = new THREE.Group(); probeG.matrixAutoUpdate = false; scene3.add(probeG);
+    ghostG = new THREE.Group(); ghostG.matrixAutoUpdate = false; scene3.add(ghostG);
+    beamMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0x3fd0c0, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }));
+    beamMesh.geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(12), 3)); beamMesh.geometry.setIndex([0, 1, 2, 2, 1, 3]); beamMesh.renderOrder = 5; scene3.add(beamMesh);
+    needleG = new THREE.Group(); scene3.add(needleG);
+    const nm = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 1, 8), new THREE.MeshBasicMaterial({ color: 0xdfe6ee })); nm.name = 'shaft'; needleG.add(nm);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 1.4, 9, 10), new THREE.MeshStandardMaterial({ color: 0xf0a43c })); hub.name = 'hub'; needleG.add(hub);
+    const gl = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 1, 0)]), new THREE.LineDashedMaterial({ color: 0xf0a43c, dashSize: 3, gapSize: 2 })); gl.name = 'gline'; scene3.add(gl);
+  }
+  function build3D() {
+    while (root3.children.length) { const m = root3.children.pop(); if (m.geometry) m.geometry.dispose(); if (m.material) m.material.dispose(); }
+    meshes = [];
+    const sc = S.scene, hl = sc.L / 2;
+    skinMesh = new THREE.Mesh(tubeGeom([[0, sc.ry, -hl], [0, sc.ry, hl]], sc.rx, sc.ry, 0, 48),
+      new THREE.MeshStandardMaterial({ color: 0xd9a98a, roughness: 0.85, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false }));
+    skinMesh.renderOrder = 4; root3.add(skinMesh);
+    const mot = S.motion;
+    const src = sc.prims.slice(); S.blobs.forEach((b) => src.push({ id: 'inject', t: 'fluid', k: 'ell', c: b.c, r: b.r }));
+    src.forEach((p0) => {
+      if (p0.when && p0.when !== S.patho) return;
+      let p = p0; if (p0.alt && S.patho && p0.alt[S.patho]) p = Object.assign({}, p0, p0.alt[S.patho]);
+      if (p.k === 'lay') return;
+      const mv = p.mv ? p.mv.map((v) => v * mot) : [0, 0, 0];
+      let g;
+      if (p.k === 'ell') { g = new THREE.SphereGeometry(1, 28, 18); g.scale(p.r[0], p.r[1], p.r[2]); g.translate(p.c[0] + mv[0], -(p.c[1] + mv[1]), p.c[2] + mv[2]); }
+      else if (p.k === 'shl') g = shellGeom(p);
+      else g = tubeGeom(p.pts.map((q) => [q[0] + mv[0], q[1] + mv[1], q[2] + mv[2]]), p.r * (p.sx || 1), p.r * (p.sy || 1), p.r * (p.sz || 1), 16);
+      const soft = (p.t === 'bursa' || p.t === 'fluid' || p.t === 'fat' || p.t === 'cart' || p.t === 'hyper');
+      const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: COL[p.t] || 0x999999, roughness: 0.7, side: THREE.DoubleSide, transparent: soft, opacity: soft ? 0.55 : 1 }));
+      m.userData = { id: p.id, cat: CAT[p.t] || 'tendon' }; root3.add(m); meshes.push(m);
+    });
+    /* sonde */
+    while (probeG.children.length) probeG.remove(probeG.children[0]);
+    while (ghostG.children.length) ghostG.remove(ghostG.children[0]);
+    const pb = E.PROBES[S.pose.probe], bw = pb.W + 3, bt = pb.hz * 2;
+    const head = new THREE.Mesh(new THREE.BoxGeometry(bw, 13, bt), new THREE.MeshStandardMaterial({ color: 0xdfe4ea, roughness: 0.5 })); head.position.y = 6.5; probeG.add(head);
+    const hd = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.55, 34, bt * 0.85), new THREE.MeshStandardMaterial({ color: 0x6a7686, roughness: 0.6 })); hd.position.y = 29; probeG.add(hd);
+    const mk = new THREE.Mesh(new THREE.SphereGeometry(2.2, 12, 8), new THREE.MeshBasicMaterial({ color: 0x3fd0c0 })); mk.position.set(-bw / 2, 8, 0); probeG.add(mk);
+    const gb = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(bw, 13, bt)), new THREE.LineBasicMaterial({ color: 0xf0a43c })); gb.position.y = 6.5; ghostG.add(gb);
+    const gm = new THREE.Mesh(new THREE.SphereGeometry(2, 10, 8), new THREE.MeshBasicMaterial({ color: 0xf0a43c })); gm.position.set(-bw / 2, 8, 0); ghostG.add(gm);
+    applyLayers(); meshDirty = false; d3Dirty = true;
+  }
+  function applyLayers() {
+    meshes.forEach((m) => { m.visible = !!S.layers[m.userData.cat]; });
+    if (skinMesh) { skinMesh.visible = S.skin !== 'off'; skinMesh.material.opacity = S.skin === 'on' ? 1 : 0.3; skinMesh.material.depthWrite = S.skin === 'on'; skinMesh.material.transparent = S.skin !== 'on'; skinMesh.material.needsUpdate = true; }
+    d3Dirty = true;
+  }
+  function poseMatrix(fr) { const m = new THREE.Matrix4(); m.makeBasis(V3(fr.u), V3(fr.d).multiplyScalar(-1), V3(fr.w)); m.setPosition(V3(fr.P)); return m; }
+  function update3D() {
+    const fr = E.probeFrame(S.scene, S.pose), pb = E.PROBES[S.pose.probe], Dp = S.pose.depth;
+    probeG.matrix.copy(poseMatrix(fr));
+    const hw0 = pb.W / 2, hw1 = pb.cvx ? (pb.R + Dp) * Math.sin(pb.fov / 2) : hw0, a = beamMesh.geometry.attributes.position;
+    const put = (i, lat, dep) => { const q = E.fromPlane(fr, lat, dep); a.setXYZ(i, q[0], -q[1], q[2]); };
+    put(0, -hw0, 0); put(1, hw0, 0); put(2, -hw1, Dp); put(3, hw1, Dp); a.needsUpdate = true; beamMesh.geometry.computeBoundingSphere();
+    /* aiguille */
+    const n = S.nd, gl = scene3.getObjectByName('gline');
+    let entry = n.entry, dir = n.dir;
+    const showNeedle = S.tab === 'needle' || n.len > 0 || (S.mode === 'guided' && S.G.target);
+    if (!entry && showNeedle) { const g = E.needleFromPose(S.scene, S.pose, n); entry = g.entry; dir = g.dir; }
+    needleG.visible = !!(entry && showNeedle);
+    if (needleG.visible) {
+      const out = 26, tot = out + n.len, e3 = V3(entry), d3 = V3(dir), sh = needleG.getObjectByName('shaft'), hub = needleG.getObjectByName('hub');
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d3);
+      sh.scale.set(1, tot, 1); sh.quaternion.copy(q); sh.position.copy(e3).addScaledVector(d3, n.len - tot / 2);
+      hub.quaternion.copy(q); hub.position.copy(e3).addScaledVector(d3, -out - 4);
+    }
+    /* fantôme */
+    const tg = S.G.target, showGhost = S.mode === 'guided' && tg && !S.G.exam;
+    ghostG.visible = !!showGhost; gl.visible = false;
+    if (showGhost) {
+      const v = S.scene.views.find((x) => x.id === tg.view), gp = Object.assign({}, S.pose, { tilt: 0, heel: 0, press: 0 }, v.pose);
+      ghostG.matrix.copy(poseMatrix(E.probeFrame(S.scene, gp)));
+      if (n.len === 0) { const g2 = E.needleFromPose(S.scene, gp, Object.assign({}, n, tg.needle)); gl.geometry.setFromPoints([V3(g2.entry).addScaledVector(V3(g2.dir), -25), V3(g2.entry).addScaledVector(V3(g2.dir), 45)]); gl.computeLineDistances(); gl.visible = true; }
+    }
+    const hid = S.hl;
+    meshes.forEach((m) => { m.material.emissive.setHex(hid && m.userData.id === hid ? 0x8a5a00 : 0x000000); });
+    d3Dirty = true;
+  }
+  function resize3D() { const c = $('c3d'), w = c.clientWidth, h = c.clientHeight; if (!w || !h) return; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); d3Dirty = true; }
+
+  /* interaction 3D : glisser la sonde sur la peau, orbite, zoom */
+  function bind3D() {
+    const c = $('c3d'), pts = new Map(), ray = new THREE.Raycaster();
+    let mode = null, last = null, pinch = 0;
+    const hitSkin = (e) => {
+      const r = c.getBoundingClientRect(), v = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      ray.setFromCamera(v, camera); const h = ray.intersectObject(skinMesh, false); return h.length ? h[0].point : null;
+    };
+    const moveProbe = (p) => {
+      const sc = S.scene, x = p.x, y = -p.y;
+      if (y > sc.ry * 1.05) return false;
+      S.pose.a = Math.max(-78, Math.min(78, Math.atan2(x / sc.rx, (sc.ry - y) / sc.ry) * 180 / Math.PI));
+      S.pose.z = Math.max(-sc.L / 2 + 6, Math.min(sc.L / 2 - 6, p.z)); usDirty = true; syncCtl(); return true;
+    };
+    c.addEventListener('contextmenu', (e) => e.preventDefault());
+    c.addEventListener('pointerdown', (e) => {
+      c.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 2) { mode = 'gest'; const a = [...pts.values()]; pinch = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y); last = { x: (a[0].x + a[1].x) / 2, y: (a[0].y + a[1].y) / 2 }; return; }
+      const wantProbe = (e.pointerType === 'mouse' ? e.button === 0 : S.oneFinger === 'probe');
+      const h = wantProbe && S.skin !== 'off' ? hitSkin(e) : null;
+      if (h && moveProbe(h)) mode = 'probe'; else { mode = 'orbit'; last = { x: e.clientX, y: e.clientY }; }
+    });
+    c.addEventListener('pointermove', (e) => {
+      if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (mode === 'probe') { const h = hitSkin(e); if (h) moveProbe(h); }
+      else if (mode === 'orbit') { cam.th -= (e.clientX - last.x) * 0.008; cam.ph = Math.max(0.12, Math.min(2.9, cam.ph - (e.clientY - last.y) * 0.008)); last = { x: e.clientX, y: e.clientY }; d3Dirty = true; }
+      else if (mode === 'gest' && pts.size === 2) {
+        const a = [...pts.values()], d = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y), m = { x: (a[0].x + a[1].x) / 2, y: (a[0].y + a[1].y) / 2 };
+        cam.r = Math.max(40, Math.min(900, cam.r * pinch / Math.max(1, d))); pinch = d;
+        cam.th -= (m.x - last.x) * 0.008; cam.ph = Math.max(0.12, Math.min(2.9, cam.ph - (m.y - last.y) * 0.008)); last = m; d3Dirty = true;
+      }
+    });
+    const up = (e) => { pts.delete(e.pointerId); if (pts.size === 0) mode = null; };
+    c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
+    c.addEventListener('wheel', (e) => { e.preventDefault(); cam.r = Math.max(40, Math.min(900, cam.r * (e.deltaY > 0 ? 1.1 : 0.9))); d3Dirty = true; }, { passive: false });
+  }
+
+  /* ───────── moniteur échographique ───────── */
+  const usC = $('us'), usX = usC.getContext('2d'), ovC = $('ov'), ovX = ovC.getContext('2d');
+  let img = usX.createImageData(320, 400), UW = 320, UH = 400;
+  function sizeUS() {
+    const v = $('vus'), w = v.clientWidth, h = v.clientHeight; if (!w || !h) return;
+    const nw = Math.max(240, Math.min(640, Math.round(UH * w / h / 4) * 4));
+    if (nw !== UW) { UW = nw; usC.width = UW; img = usX.createImageData(UW, UH); mapDirty = true; usDirty = true; }
+    const k = Math.min(w / UW, h / UH), bw = Math.floor(UW * k), bh = Math.floor(UH * k), b = $('usbox');
+    b.style.width = bw + 'px'; b.style.height = bh + 'px';
+    const dpr = Math.min(2, window.devicePixelRatio || 1); ovC.width = Math.round(bw * dpr); ovC.height = Math.round(bh * dpr);
+  }
+  function usPoint(e) { const r = ovC.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * UW, (e.clientY - r.top) / r.height * UH]; }
+  function bindUS() {
+    let drag = null;
+    ovC.addEventListener('pointerdown', (e) => {
+      ovC.setPointerCapture(e.pointerId); const p = usPoint(e);
+      if (S.tool === 'dist') { if (!S.meas || S.meas.k !== 'dist' || S.meas.pts.length >= 2) S.meas = { k: 'dist', pts: [] }; S.meas.pts.push(p); return; }
+      if (S.tool === 'area') { S.meas = { k: 'area', pts: [p], open: true }; drag = 'area'; return; }
+      const fx = p[0] / UW, fy = p[1] / UH, r = S.roi;
+      if (S.doppler && fx > r[0] && fx < r[2] && fy > r[1] && fy < r[3]) { drag = { k: 'roi', x: fx, y: fy }; return; }
+      if (S.Q && !S.Q.answered) return;
+      const sid = mp ? E.pick(mp, p[0], p[1]) : -1;
+      if (sid > 0 && !(S.mode === 'guided' && S.G.exam)) { const id = cs.ids[sid]; S.hl = id; S.hlUntil = performance.now() + 2600; toast(N(id)); update3D(); }
+    });
+    ovC.addEventListener('pointermove', (e) => {
+      if (!drag) return; const p = usPoint(e);
+      if (drag === 'area') { S.meas.pts.push(p); return; }
+      if (drag.k === 'roi') { const fx = p[0] / UW, fy = p[1] / UH, dx = fx - drag.x, dy = fy - drag.y, r = S.roi, w = r[2] - r[0], h = r[3] - r[1]; r[0] = Math.max(0, Math.min(1 - w, r[0] + dx)); r[1] = Math.max(0, Math.min(1 - h, r[1] + dy)); r[2] = r[0] + w; r[3] = r[1] + h; drag.x = fx; drag.y = fy; }
+    });
+    const up = () => { if (drag === 'area' && S.meas) S.meas.open = false; drag = null; };
+    ovC.addEventListener('pointerup', up); ovC.addEventListener('pointercancel', up);
+  }
+  function drawOverlay(now) {
+    const W = ovC.width, H = ovC.height, k = W / UW, x = ovX; x.clearRect(0, 0, W, H); if (!mp) return;
+    x.lineWidth = Math.max(1, k * 0.8); x.font = `${Math.round(Math.max(10.5 * k, 9.5 * (ovC.width / Math.max(1, ovC.clientWidth))))}px "IBM Plex Mono", monospace`; x.textBaseline = 'middle';
+    const Dp = S.pose.depth, step = Dp <= 30 ? 5 : 10, pb = E.PROBES[S.pose.probe];
+    /* échelle de profondeur */
+    x.strokeStyle = '#8d9aad'; x.fillStyle = '#8d9aad'; x.textAlign = 'right';
+    for (let d = 0; d <= Dp; d += step) { const y = (mp.y0 + d * mp.sc) * k; x.beginPath(); x.moveTo(W - 6 * k, y); x.lineTo(W - 1, y); x.stroke(); if (d > 0 && d % 10 === 0) x.fillText(String(d / 10), W - 8 * k, y); }
+    const fy = (mp.y0 + S.pose.focus * mp.sc) * k; x.fillStyle = '#f0a43c'; x.beginPath(); x.moveTo(W - 1, fy - 5 * k); x.lineTo(W - 9 * k, fy); x.lineTo(W - 1, fy + 5 * k); x.fill();
+    /* repère du marqueur de sonde */
+    const hw = pb.cvx ? pb.R * Math.sin(pb.fov / 2) : pb.W / 2; x.fillStyle = '#3fd0c0'; x.beginPath(); x.arc(Math.max(7 * k, (mp.x0 - hw * mp.sc) * k + 7 * k), 8 * k, 4 * k, 0, 7); x.fill();
+    const exam = S.mode === 'guided' && S.G.exam, quizHide = S.Q && !S.Q.answered;
+    /* étiquettes */
+    if (S.labels && !exam && !quizHide) {
+      x.textAlign = 'left'; const used = [];
+      cents.filter((c) => c.id !== 'skin' && c.id !== 'fat' && c.id !== 'bg').sort((a, b) => b.n - a.n).slice(0, 14).forEach((c) => {
+        let y = c.y * k; for (let i = 0; i < 6 && used.some((u) => Math.abs(u - y) < 11 * k); i++) y += 11 * k; used.push(y);
+        const tx = N(c.id), cx = c.x * k; x.fillStyle = '#f0a43c'; x.beginPath(); x.arc(cx, c.y * k, 2 * k, 0, 7); x.fill();
+        x.lineWidth = 3 * k; x.strokeStyle = 'rgba(0,0,0,.8)'; const w = x.measureText(tx).width, lx = Math.min(W - w - 12 * k, cx + 5 * k); x.strokeText(tx, lx, y); x.fillStyle = '#fff'; x.fillText(tx, lx, y);
+      });
+      x.lineWidth = Math.max(1, k * 0.8);
+    }
+    /* boîte Doppler */
+    if (S.doppler) { const r = S.roi; x.strokeStyle = '#5fcb8e'; x.strokeRect(r[0] * W, r[1] * H, (r[2] - r[0]) * W, (r[3] - r[1]) * H); }
+    /* trajet prévu de l'aiguille et cible (mode guidé, hors examen) */
+    const fr = E.probeFrame(S.scene, S.pose), n = S.nd;
+    if (!exam && n.len === 0 && (S.tab === 'needle' || (S.mode === 'guided' && S.G.target)) && n.mode === 'in') {
+      const g = E.needleFromPose(S.scene, S.pose, n), a = E.toPlane(fr, g.entry), b = E.toPlane(fr, [g.entry[0] + g.dir[0] * n.max, g.entry[1] + g.dir[1] * n.max, g.entry[2] + g.dir[2] * n.max]);
+      const A = E.mmToPx(mp, a[0], a[1]), B = E.mmToPx(mp, b[0], b[1]); x.setLineDash([4 * k, 4 * k]); x.strokeStyle = 'rgba(240,164,60,.75)'; x.beginPath(); x.moveTo(A[0] * k, A[1] * k); x.lineTo(B[0] * k, B[1] * k); x.stroke(); x.setLineDash([]);
+    }
+    const tg = S.G.target;
+    if (!exam && S.mode === 'guided' && tg && tg.zone && S.G.show) {
+      const zc = [tg.zone.c[0], tg.zone.c[1], tg.zone.useZ ? tg.zone.c[2] : fr.P[2]]; let pc = E.toPlane(fr, zc);
+      if (!tg.zone.useZ) { /* cible cylindrique le long de z : intersection avec le plan */ const wz = fr.w[2]; if (Math.abs(wz) > 0.2) { zc[2] = fr.P[2] - (((zc[0] - fr.P[0]) * fr.w[0] + (zc[1] - fr.P[1]) * fr.w[1]) / wz); pc = E.toPlane(fr, zc); } }
+      if (Math.abs(pc[2]) < 2.5) { const c = E.mmToPx(mp, pc[0], pc[1]); x.setLineDash([3 * k, 3 * k]); x.strokeStyle = '#5fcb8e'; x.beginPath(); x.arc(c[0] * k, c[1] * k, tg.zone.r * mp.sc * k, 0, 7); x.stroke(); x.setLineDash([]); }
+    }
+    /* mesures */
+    const m = S.meas;
+    if (m && m.pts.length) {
+      x.strokeStyle = '#ffe066'; x.fillStyle = '#ffe066'; x.textAlign = 'left';
+      if (m.k === 'dist') {
+        m.pts.forEach((p) => { x.beginPath(); x.moveTo(p[0] * k - 5 * k, p[1] * k); x.lineTo(p[0] * k + 5 * k, p[1] * k); x.moveTo(p[0] * k, p[1] * k - 5 * k); x.lineTo(p[0] * k, p[1] * k + 5 * k); x.stroke(); });
+        if (m.pts.length === 2) { const a = m.pts[0], b = m.pts[1]; x.setLineDash([2 * k, 3 * k]); x.beginPath(); x.moveTo(a[0] * k, a[1] * k); x.lineTo(b[0] * k, b[1] * k); x.stroke(); x.setLineDash([]); x.fillText((Math.hypot(a[0] - b[0], a[1] - b[1]) / mp.sc).toFixed(1) + ' mm', b[0] * k + 8 * k, b[1] * k - 8 * k); }
+      } else {
+        x.beginPath(); m.pts.forEach((p, i) => { if (i) x.lineTo(p[0] * k, p[1] * k); else x.moveTo(p[0] * k, p[1] * k); }); if (!m.open) x.closePath(); x.stroke();
+        if (!m.open && m.pts.length > 5) { let s = 0; for (let i = 0; i < m.pts.length; i++) { const a = m.pts[i], b = m.pts[(i + 1) % m.pts.length]; s += a[0] * b[1] - b[0] * a[1]; } x.fillText((Math.abs(s) / 2 / (mp.sc * mp.sc)).toFixed(1) + ' mm²', m.pts[0][0] * k + 8 * k, m.pts[0][1] * k - 8 * k); }
+      }
+    }
+    /* quiz : flèche */
+    if (S.Q && S.Q.pin) { const p = S.Q.pin, r = (7 + 2 * Math.sin(now / 250)) * k; x.strokeStyle = '#f0a43c'; x.lineWidth = 2 * k; x.beginPath(); x.arc(p[0] * k, p[1] * k, r, 0, 7); x.stroke(); x.beginPath(); x.moveTo(p[0] * k + r, p[1] * k - r); x.lineTo(p[0] * k + r + 16 * k, p[1] * k - r - 16 * k); x.stroke(); }
+    if (S.freeze) { x.fillStyle = '#79c6ff'; x.textAlign = 'left'; x.fillText(t('freeze').toUpperCase(), 18 * k, 8 * k); }
+  }
+  function hud() {
+    const pb = E.PROBES[S.pose.probe], p = S.pose;
+    $('hudl').innerHTML = `<br>${L(pb.name)}<br><b>${p.freq.toFixed(0)}</b> MHz · <b>${(p.depth / 10).toFixed(1)}</b> ${t('cm')}<br>G <b>${Math.round(S.gain * 100)}</b> · DR <b>${Math.round(40 + S.dr * 50)}</b>`;
+    $('hudr').innerHTML = '';
+  }
+
+  /* ───────── aiguille, injection, évaluation ───────── */
+  function tipInfo() {
+    const n = S.nd; if (!n.entry || n.len <= 0) return null;
+    const tip = E.needleTip(n), id = E.structAt(cs, tip), path = E.needlePath(cs, n);
+    return { tip, id, path, visible: !!(n.vis && n.vis.tip) };
+  }
+  function targetHit(tg, info) {
+    if (!info) return false;
+    if (tg.avoid && tg.avoid.indexOf(info.id) >= 0) return false;
+    if (tg.ok) {
+      if (tg.ok.indexOf(info.id) >= 0) return true;
+      const n = S.nd;
+      for (const s of [-1, -0.5, 0.5, 1]) { const q = [info.tip[0] + n.dir[0] * s, info.tip[1] + n.dir[1] * s, info.tip[2] + n.dir[2] * s]; if (tg.ok.indexOf(E.structAt(cs, q)) >= 0) return true; }
+      for (const s of [-0.9, 0.9]) { if (tg.ok.indexOf(E.structAt(cs, [info.tip[0], info.tip[1] + s, info.tip[2]])) >= 0) return true; }
+      return false;
+    }
+    const z = tg.zone, dx = info.tip[0] - z.c[0], dy = info.tip[1] - z.c[1], dz = z.useZ ? info.tip[2] - z.c[2] : 0;
+    return Math.sqrt(dx * dx + dy * dy + dz * dz) < z.r * (z.useZ ? 1.6 : 1);
+  }
+  function alignScore(tg) {
+    const v = S.scene.views.find((x) => x.id === tg.view), a = E.probeFrame(S.scene, Object.assign({}, S.pose, { tilt: 0, heel: 0, press: 0 }, v.pose)), b = E.probeFrame(S.scene, Object.assign({}, S.pose, { press: 0 }));
+    const dist = Math.hypot(a.P[0] - b.P[0], a.P[1] - b.P[1], a.P[2] - b.P[2]);
+    let dr = Math.abs(S.pose.rot - v.pose.rot) % 180; if (dr > 90) dr = 180 - dr;
+    const tl = Math.abs(S.pose.tilt) + Math.abs(S.pose.heel);
+    const sP = 1 - Math.min(1, Math.max(0, dist - 1.5) / 14), sR = 1 - Math.min(1, Math.max(0, dr - 3) / 30), sT = 1 - Math.min(1, Math.max(0, tl - 2) / 20);
+    return Math.round(100 * (0.5 * sP + 0.3 * sR + 0.2 * sT));
+  }
+  function doInject() {
+    const info = tipInfo(); if (!info) return;
+    const tis = E.tissueAt(cs, info.tip), T = E.TI;
+    let r = [2.6, 2.0, 2.6]; if (tis === T.bursa || tis === T.fluid) r = [5, 1.3, 5]; else if (tis === T.muscle) r = [2.3, 2.3, 4.2]; else if (tis === T.tendon || tis === T.nerve) r = [1.3, 1.0, 2.6];
+    const lastB = S.blobs[S.blobs.length - 1];
+    if (lastB && Math.hypot(lastB.c[0] - info.tip[0], lastB.c[1] - info.tip[1], lastB.c[2] - info.tip[2]) < 2.5) { lastB.n++; const g = Math.cbrt(lastB.n); lastB.r = lastB.r0.map((v) => v * g); }
+    else S.blobs.push({ c: info.tip.slice(), r: r.slice(), r0: r.slice(), n: 1 });
+    csDirty = meshDirty = true;
+    const G = S.G;
+    if (S.mode === 'guided' && G.target && !G.done) {
+      const tg = G.target, ok = targetHit(tg, info), hits = info.path.filter((id) => tg.avoid && tg.avoid.indexOf(id) >= 0), al = alignScore(tg), secs = Math.round((performance.now() - G.t0) / 1000);
+      let sc = 0; const notes = [];
+      if (ok) {
+        sc = 100;
+        if (hits.length) { sc -= 25 * hits.length; notes.push(t('r_hit') + ' : ' + hits.map(N).join(', ')); }
+        if (S.nd.redir) { sc -= 8 * S.nd.redir; notes.push(S.nd.redir + ' ' + t('r_redir')); }
+        if (!info.visible) { sc -= 20; notes.push(t('r_vis')); }
+        if (al < 80) { sc -= 10; notes.push(t('r_align')); }
+        if (G.exam) { sc -= Math.max(0, Math.round((secs - 90) / 6)); notes.push(t('r_time') + ' : ' + secs + ' s'); }
+        sc = Math.max(10, sc);
+      } else notes.push(t('r_tipin') + ' : ' + N(info.id) + '.');
+      G.done = { ok, score: sc, notes };
+      const b = store.best[tg.id] || { score: 0, n: 0 }; b.n++; if (sc > b.score) b.score = sc; store.best[tg.id] = b; save();
+      S.tab = 'guide'; renderTabs(); renderPanel();
+    }
+  }
+  function doStim() {
+    const info = tipInfo(); if (!info) return;
+    if (E.tissueAt(cs, info.tip) !== E.TI.muscle) { toast(t('stimNo')); return; }
+    let act = ''; D.SCENES.forEach((sc) => sc.targets.forEach((g) => { if (g.act && g.ok && g.ok[0] === info.id && sc.id === S.scene.id) act = L(g.act); }));
+    S.hl = info.id; S.hlUntil = performance.now() + 2200; update3D(); toast(t('stimOk') + ' : ' + N(info.id) + (act ? ' → ' + act : ''), 3600);
+  }
+
+  /* ───────── conseils de réglage ───────── */
+  function advise() {
+    const v = S.view, p = S.pose, out = [], ideal = v.depth;
+    if (p.probe !== v.probe) out.push(t('o_probe') + L(E.PROBES[v.probe].name) + '.');
+    if (p.depth > ideal * 1.45) out.push(t('o_deep') + (ideal / 10).toFixed(1) + ' cm.'); else if (p.depth < ideal * 0.7) out.push(t('o_shallow') + (ideal / 10).toFixed(1) + ' cm.');
+    if (Math.abs(p.focus - ideal * 0.45) > ideal * 0.3) out.push(t('o_focus'));
+    if (S.gain < 0.3) out.push(t('o_gainLo')); if (S.gain > 0.72) out.push(t('o_gainHi'));
+    if (ideal >= 50 && p.freq > 9) out.push(t('o_fHi')); if (ideal <= 35 && p.freq < 10) out.push(t('o_fLo'));
+    if (Math.abs(p.tilt) + Math.abs(p.heel) > 5) out.push(t('o_tilt'));
+    if (Math.max.apply(null, S.tgc) - Math.min.apply(null, S.tgc) > 0.7) out.push(t('o_tgc'));
+    return out.length ? out : [t('o_ok')];
+  }
+
+  /* ───────── quiz ───────── */
+  function newQuestion() {
+    if (S.qAll) { const sc = D.SCENES[Math.floor(Math.random() * D.SCENES.length)]; if (sc.id !== S.scene.id) { setScene(sc.id); } }
+    const v = S.scene.views[Math.floor(Math.random() * S.scene.views.length)]; applyView(v); S.patho = null; csDirty = true; S.mode = 'quiz';
+    S.Q = { pending: true, view: v, answered: false, pin: null, id: null, opts: [] }; S.hl = null;
+  }
+  function finishQuestion() {
+    const Q = S.Q, v = Q.view, cand = cents.filter((c) => v.see.indexOf(c.id) >= 0 && c.n > 60);
+    if (!cand.length) { S.Q = null; return; }
+    const wts = cand.map((c) => { const q = store.quiz[c.id] || { ok: 0, ko: 0 }; return 1 + 2 * q.ko / (1 + q.ok); });
+    let r = Math.random() * wts.reduce((a, b) => a + b, 0), pickC = cand[0]; for (let i = 0; i < cand.length; i++) { r -= wts[i]; if (r <= 0) { pickC = cand[i]; break; } }
+    /* point réellement situé dans la structure, le plus proche du centroïde */
+    let best = null, bd = 1e9; for (let y = 4; y < UH; y += 3) for (let x = 4; x < UW; x += 3) { if (E.pick(mp, x, y) === pickC.sid) { const d = (x - pickC.x) * (x - pickC.x) + (y - pickC.y) * (y - pickC.y); if (d < bd) { bd = d; best = [x, y]; } } }
+    const pool = cs.ids.filter((id) => ['bg', 'skin', 'fat', 'inject', pickC.id].indexOf(id) < 0 && D.NAMES[id]);
+    const opts = [pickC.id]; while (opts.length < 4 && pool.length) opts.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+    opts.sort(() => Math.random() - 0.5);
+    Q.pending = false; Q.pin = best || [pickC.x, pickC.y]; Q.id = pickC.id; Q.opts = opts; renderPanel();
+  }
+  function answer(id) {
+    const Q = S.Q; if (!Q || Q.answered) return; Q.answered = true; Q.given = id;
+    const q = store.quiz[Q.id] || { ok: 0, ko: 0 }; if (id === Q.id) q.ok++; else q.ko++; store.quiz[Q.id] = q; save();
+    S.hl = Q.id; S.hlUntil = performance.now() + 60000; update3D(); renderPanel();
+  }
+
+  /* ───────── images réelles : IndexedDB locale ───────── */
+  const IDB = {
+    db: null,
+    open() { return new Promise((res) => { if (this.db) return res(this.db); try { const r = indexedDB.open('pss-img', 1); r.onupgradeneeded = () => r.result.createObjectStore('imgs', { keyPath: 'id', autoIncrement: true }); r.onsuccess = () => { this.db = r.result; res(this.db); }; r.onerror = () => res(null); } catch (e) { res(null); } }); },
+    async all() { const db = await this.open(); if (!db) return []; return new Promise((res) => { const q = db.transaction('imgs').objectStore('imgs').getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => res([]); }); },
+    async add(o) { const db = await this.open(); if (!db) return; return new Promise((res) => { const tx = db.transaction('imgs', 'readwrite'); tx.objectStore('imgs').add(o); tx.oncomplete = res; tx.onerror = res; }); },
+    async del(id) { const db = await this.open(); if (!db) return; return new Promise((res) => { const tx = db.transaction('imgs', 'readwrite'); tx.objectStore('imgs').delete(id); tx.oncomplete = res; tx.onerror = res; }); }
+  };
+  function importFiles(files) {
+    const jobs = [...files].map((f) => new Promise((res) => {
+      const rd = new FileReader(); rd.onload = () => { const im = new Image(); im.onload = () => { const k = Math.min(1, 1100 / Math.max(im.width, im.height)), c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); IDB.add({ scene: S.scene.id, cap: f.name.replace(/\.[^.]+$/, ''), data: c.toDataURL('image/jpeg', 0.85), sim: false }).then(res); }; im.onerror = res; im.src = rd.result; }; rd.onerror = res; rd.readAsDataURL(f);
+    }));
+    Promise.all(jobs).then(renderPanel);
+  }
+  function capture() {
+    const c = document.createElement('canvas'); c.width = UW * 2; c.height = UH * 2; const x = c.getContext('2d'); x.imageSmoothingEnabled = true; x.drawImage(usC, 0, 0, c.width, c.height); x.drawImage(ovC, 0, 0, c.width, c.height);
+    IDB.add({ scene: S.scene.id, cap: 'Simulation — ' + L(S.view.name), data: c.toDataURL('image/jpeg', 0.9), sim: true }).then(() => { toast(t('a_saved')); if (S.mode === 'atlas') renderPanel(); });
+  }
+
+  /* ───────── construction des panneaux ───────── */
+  const ctlRefs = {};
+  function slider(key, label, min, max, step, get, set, fmt) {
+    const out = el('output', { text: fmt(get()) }), inp = el('input', { type: 'range', id: 'r_' + key, min, max, step, value: get(), 'aria-label': label, oninput: (e) => { set(parseFloat(e.target.value)); out.textContent = fmt(get()); } });
+    ctlRefs[key] = () => { inp.value = get(); out.textContent = fmt(get()); };
+    return el('div', { class: 'ctl' }, [el('label', { for: 'r_' + key, text: label }), inp, out]);
+  }
+  function syncCtl() { for (const k in ctlRefs) ctlRefs[k](); }
+  const segBtns = (opts, cur, cb) => el('div', { class: 'seg' }, opts.map((o) => el('button', { class: o[0] === cur ? 'on' : '', text: o[1], onclick: () => cb(o[0]) })));
+  const us = () => { usDirty = true; };
+
+  function panelProbe(p) {
+    const sc = S.scene, po = S.pose;
+    p.appendChild(el('div', { class: 'row' }, [el('span', { class: 'mute small', text: t('probeType') }), segBtns(Object.keys(E.PROBES).map((k) => [k, L(E.PROBES[k].name)]), po.probe, (k) => { po.probe = k; po.freq = E.PROBES[k].f0; if (k === 'cvx' && po.depth < 60) po.depth = 70; mapDirty = usDirty = meshDirty = true; renderPanel(); })]));
+    const g = el('div', { class: 'grid' });
+    g.appendChild(slider('a', t('slideT'), -75, 75, 0.5, () => po.a, (v) => { po.a = v; us(); }, (v) => v.toFixed(0) + '°'));
+    g.appendChild(slider('z', t('slideL'), -sc.L / 2 + 6, sc.L / 2 - 6, 0.5, () => po.z, (v) => { po.z = v; us(); }, (v) => v.toFixed(0) + ' mm'));
+    g.appendChild(slider('rot', t('rot'), 0, 180, 1, () => po.rot, (v) => { po.rot = v; us(); }, (v) => v.toFixed(0) + '°'));
+    g.appendChild(slider('tilt', t('tilt'), -45, 45, 1, () => po.tilt, (v) => { po.tilt = v; us(); }, (v) => v.toFixed(0) + '°'));
+    g.appendChild(slider('heel', t('heel'), -30, 30, 1, () => po.heel, (v) => { po.heel = v; us(); }, (v) => v.toFixed(0) + '°'));
+    g.appendChild(slider('press', t('press'), 0, 1, 0.02, () => po.press, (v) => { po.press = v; csDirty = true; }, (v) => Math.round(v * 100) + ' %'));
+    p.appendChild(g);
+    p.appendChild(el('div', { class: 'row' }, [el('button', { class: 'btn', text: t('perp'), onclick: () => { po.tilt = 0; po.heel = 0; us(); syncCtl(); } }), el('button', { class: 'btn', text: t('rot90'), onclick: () => { po.rot = (po.rot + 90) % 180; us(); syncCtl(); } })]));
+  }
+  function panelImage(p) {
+    const po = S.pose, pb = E.PROBES[po.probe], g = el('div', { class: 'grid' });
+    g.appendChild(slider('depth', t('depth'), 15, 150, 1, () => po.depth, (v) => { po.depth = v; if (po.focus > v) po.focus = v; mapDirty = true; us(); }, (v) => (v / 10).toFixed(1) + ' cm'));
+    g.appendChild(slider('gain', t('gain'), 0, 1, 0.01, () => S.gain, (v) => { S.gain = v; }, (v) => Math.round(v * 100) + ' %'));
+    g.appendChild(slider('freq', t('freq'), pb.fmin, pb.fmax, 1, () => po.freq, (v) => { po.freq = v; us(); }, (v) => v.toFixed(0) + ' MHz'));
+    g.appendChild(slider('focus', t('focus'), 2, 150, 1, () => po.focus, (v) => { po.focus = Math.min(v, po.depth); us(); }, (v) => (v / 10).toFixed(1) + ' cm'));
+    g.appendChild(slider('dr', t('dr'), 0, 1, 0.02, () => S.dr, (v) => { S.dr = v; }, (v) => Math.round(40 + v * 50) + ' dB'));
+    p.appendChild(g);
+    const tg = el('div', { class: 'tgc' }, [el('span', { class: 'mute small', text: t('tgc') })]);
+    S.tgc.forEach((v, i) => tg.appendChild(el('input', { type: 'range', id: 'tgc' + i, min: 0.3, max: 1.7, step: 0.05, value: v, 'aria-label': 'TGC ' + (i + 1), oninput: (e) => { S.tgc[i] = parseFloat(e.target.value); } })));
+    p.appendChild(el('div', { class: 'row' }, [tg]));
+    const tips = el('div', {});
+    p.appendChild(el('div', { class: 'row' }, [el('button', { class: 'btn pri', text: t('optimise'), onclick: () => { tips.innerHTML = ''; tips.appendChild(el('ul', { class: 'check' }, advise().map((s) => el('li', { class: s === t('o_ok') ? 'ok' : 'ko', text: s })))); } }),
+      el('button', { class: 'btn', text: t('preset'), onclick: () => { applyView(S.view); renderPanel(); } })]));
+    p.appendChild(tips);
+  }
+  function panelDoppler(p) {
+    p.appendChild(el('div', { class: 'row' }, [segBtns([[null, t('dOff')], ['color', t('dColor')], ['power', t('dPower')]], S.doppler, (k) => { S.doppler = k; renderPanel(); })]));
+    p.appendChild(el('div', { class: 'grid' }, [slider('dgain', t('dgain'), 0, 1, 0.02, () => S.dgain, (v) => { S.dgain = v; }, (v) => Math.round(v * 100) + ' %')]));
+    p.appendChild(el('p', { class: 'mute small', text: t('dHint') }));
+  }
+  function panelNeedle(p) {
+    const n = S.nd, free = n.len === 0;
+    const chg = (f) => (v) => { if (n.len > 0) { toast(t('locked')); syncCtl(); return; } f(v); us(); d3Dirty = true; update3D(); };
+    p.appendChild(el('div', { class: 'row' }, [segBtns([['in', t('inPlane')], ['out', t('outPlane')]], n.mode, (k) => { if (!free) return toast(t('locked')); n.mode = k; renderPanel(); update3D(); }),
+      segBtns(n.mode === 'in' ? [[-1, t('sideL')], [1, t('sideR')]] : [[-1, t('sideB')], [1, t('sideF')]], n.side, (k) => { if (!free) return toast(t('locked')); n.side = k; renderPanel(); update3D(); }),
+      el('button', { class: 'btn' + (S.steer ? ' on' : ''), text: t('steer'), onclick: () => { S.steer = !S.steer; us(); renderPanel(); } })]));
+    const g = el('div', { class: 'grid' });
+    g.appendChild(slider('ndist', t('ndist'), 0, 30, 1, () => n.dist, chg((v) => { n.dist = v; }), (v) => v + ' mm'));
+    g.appendChild(slider('nangle', t('nangle'), 10, 80, 1, () => n.angle, chg((v) => { n.angle = v; }), (v) => v + '°'));
+    g.appendChild(slider('nmax', t('nmax'), 25, 90, 1, () => n.max, (v) => { n.max = v; if (n.len > v) n.len = v; renderPanel(); us(); }, (v) => v + ' mm'));
+    g.appendChild(slider('nlen', t('nlen'), 0, n.max, 0.5, () => n.len, (v) => { if (n.len === 0 && v > 0) lockNeedle(); n.len = v; if (v === 0) { n.entry = n.dir = null; n.redir++; } us(); update3D(); }, (v) => v.toFixed(1) + ' mm'));
+    p.appendChild(g);
+    const info = el('p', { class: 'small' });
+    p.appendChild(el('div', { class: 'row' }, [el('button', { class: 'btn pri', text: t('inject'), onclick: doInject }), el('button', { class: 'btn', text: t('stim'), onclick: doStim }), el('button', { class: 'btn', text: t('withdraw'), onclick: () => { resetNeedle(); syncCtl(); update3D(); } })]));
+    p.appendChild(info);
+    live = () => { const i = tipInfo(); if (S.mode === 'guided' && S.G.exam) { info.textContent = ''; return; } info.innerHTML = i ? `<b>${t('tip')} :</b> ${N(i.id)} · <span class="mute">${i.visible ? t('visIn') : t('visOut')}</span><br><span class="mute">${t('crossed')} : ${i.path.map(N).join(' → ')}</span>` : ''; };
+  }
+  function panelScene(p) {
+    const sc = S.scene, row = el('div', { class: 'row' });
+    if (sc.pathos.length) {
+      const sel = el('select', { id: 'patho', 'aria-label': t('patho'), onchange: (e) => { S.patho = e.target.value || null; csDirty = meshDirty = true; } }, [el('option', { value: '', text: t('normal') })].concat(sc.pathos.map((x) => el('option', { value: x.id, text: L(x.name) }))));
+      sel.value = S.patho || ''; row.appendChild(el('span', { class: 'mute small', text: t('patho') })); row.appendChild(sel);
+    }
+    p.appendChild(row);
+    if (sc.motion) p.appendChild(el('div', { class: 'grid' }, [slider('motion', L(sc.motion.name), 0, 1, 0.02, () => S.motion, (v) => { S.motion = v; csDirty = meshDirty = true; }, (v) => Math.round(v * 100) + ' %')]));
+    p.appendChild(el('h4', { text: t('layers') }));
+    p.appendChild(el('div', { class: 'tagrow' }, Object.keys(S.layers).map((k) => el('button', { class: 'tag' + (S.layers[k] ? ' hl' : ''), text: t('l_' + k), onclick: (e) => { S.layers[k] = !S.layers[k]; e.target.classList.toggle('hl'); applyLayers(); } }))));
+    p.appendChild(el('p', { class: 'mute small', text: `x+ = ${L(sc.axes.xp)} · x− = ${L(sc.axes.xm)} · z+ = ${L(sc.axes.zp)}` }));
+  }
+  const seeChips = (ids) => el('div', { class: 'tagrow' }, ids.map((id) => el('button', { class: 'tag', text: N(id), onclick: () => { S.hl = id; S.hlUntil = performance.now() + 3500; update3D(); } })));
+  function guideExplore(p) {
+    const sc = S.scene, v = S.view;
+    if (S.lessonTxt) { p.appendChild(el('div', { class: 'result' }, [el('h3', { text: t('lesson') + ' — ' + S.lessonTxt[0] }), el('p', { text: S.lessonTxt[1] })])); }
+    p.appendChild(el('h4', { text: t('views') }));
+    p.appendChild(el('div', { class: 'cards' }, sc.views.map((x) => el('button', { class: 'card' + (x === v ? ' on' : ''), onclick: () => { applyView(x); S.lessonTxt = null; renderPanel(); } }, [el('b', { text: L(x.name) }), el('span', { text: L(E.PROBES[x.probe].name) + ' · ' + (x.depth / 10).toFixed(1) + ' cm' })]))));
+    p.appendChild(el('p', { text: L(v.txt) })); p.appendChild(el('h4', { text: t('see') })); p.appendChild(seeChips(v.see));
+    p.appendChild(el('p', { class: 'mute small', text: t('pick') }));
+  }
+  function startTarget(tg, sceneId) {
+    if (sceneId && sceneId !== S.scene.id) setScene(sceneId);
+    const G = S.G; G.target = tg; G.done = null; G.t0 = performance.now(); G.show = false; S.blobs = []; resetNeedle(true); S.mode = 'guided'; S.Q = null;
+    const v = S.scene.views.find((x) => x.id === tg.view);
+    if (G.exam) { applyView(v); S.pose.a = 0; S.pose.z = 0; S.pose.rot = 0; S.overlay = false; S.hl = null; }
+    else { applyView(v); Object.assign(S.nd, tg.needle); }
+    csDirty = meshDirty = true; renderModes(); renderPanel(); renderTools();
+  }
+  function guideGuided(p) {
+    const sc = S.scene, G = S.G; let tg = G.target;
+    if (!tg || sc.targets.indexOf(tg) < 0) { tg = null; G.target = null; }
+    p.appendChild(el('div', { class: 'cards' }, sc.targets.map((x) => el('button', { class: 'card' + (x === tg ? ' on' : ''), onclick: () => startTarget(x) }, [el('b', { text: L(x.name) }), el('span', { text: store.best[x.id] ? t('pr_best') + ' : ' + store.best[x.id].score : L(sc.name) })]))));
+    if (!tg) return;
+    const h = el('h3', { text: L(tg.name) }); if (!tg.validated) h.appendChild(el('span', { class: 'badge', text: t('unvalidated') })); p.appendChild(h);
+    if (G.exam) p.appendChild(el('p', { class: 'mute small', text: t('examOn') }));
+    else { if (tg.txt) p.appendChild(el('p', { text: L(tg.txt) })); if (tg.act) p.appendChild(el('p', { class: 'mute', text: L(tg.act) })); if (tg.pit) { p.appendChild(el('h4', { text: t('pitfalls') })); p.appendChild(el('p', { text: L(tg.pit) })); } }
+    p.appendChild(el('div', { class: 'row' }, [
+      !G.exam && el('button', { class: 'btn', text: t('goView'), onclick: () => { applyView(S.scene.views.find((x) => x.id === tg.view)); syncCtl(); } }),
+      !G.exam && el('button', { class: 'btn', text: t('prepNeedle'), onclick: () => { if (S.nd.len > 0) return toast(t('locked')); Object.assign(S.nd, tg.needle); S.tab = 'needle'; renderTabs(); renderPanel(); update3D(); } }),
+      !G.exam && el('button', { class: 'btn' + (G.show ? ' on' : ''), text: t('showTarget'), onclick: () => { G.show = !G.show; S.hl = G.show ? (tg.ok ? tg.ok[0] : null) : null; S.hlUntil = Infinity; update3D(); renderPanel(); } }),
+      el('button', { class: 'btn' + (G.exam ? ' on' : ''), text: t('exam'), onclick: () => { G.exam = !G.exam; startTarget(tg); } }),
+      el('button', { class: 'btn', text: t('restart'), onclick: () => startTarget(tg) })]));
+    const meter = el('div', { class: 'meter' }, [el('i')]), mv = el('span', { class: 'small mute' });
+    const items = ['c1', 'c2', 'c3', 'c4', 'c5'].map((k) => el('li', { text: t(k) }));
+    if (!G.exam) { p.appendChild(el('h4', { text: t('align') })); p.appendChild(el('div', { class: 'row' }, [meter, mv])); p.appendChild(el('ul', { class: 'check' }, items)); }
+    const res = el('div'); p.appendChild(res);
+    if (G.done) { const d = G.done; res.appendChild(el('div', { class: 'result ' + (d.ok ? 'ok' : 'ko') }, [el('h3', { text: d.ok ? t('success') : t('fail') }), el('div', { class: 'big', text: t('score') + ' ' + d.score + ' / 100' }), el('ul', { class: 'check' }, d.notes.map((s) => el('li', { class: d.ok ? '' : 'ko', text: s })))])); }
+    live = () => {
+      if (G.exam) return; const a = alignScore(tg), i = tipInfo();
+      meter.firstChild.style.width = a + '%'; meter.classList.toggle('ok', a >= 95); mv.textContent = a + ' %';
+      const hit = i && i.path.some((id) => tg.avoid && tg.avoid.indexOf(id) >= 0);
+      const st = [a >= 95 ? 'ok' : '', i && i.visible ? 'ok' : '', i && targetHit(tg, i) ? 'ok' : '', i ? (hit ? 'ko' : 'ok') : '', G.done ? (G.done.ok ? 'ok' : 'ko') : ''];
+      items.forEach((li, k) => { li.className = st[k]; });
+    };
+  }
+  function guideTox(p) {
+    p.appendChild(el('h4', { text: t('patterns') }));
+    p.appendChild(el('div', { class: 'tagrow' }, D.PATTERNS.map((x, i) => el('button', { class: 'tag' + (i === S.pat ? ' hl' : ''), text: L(x.name), onclick: () => { S.pat = i; renderPanel(); } }))));
+    const pat = D.PATTERNS[S.pat]; p.appendChild(el('h4', { text: t('muscles') }));
+    const find = (tid) => { for (const sc of D.SCENES) { const g = sc.targets.find((x) => x.id === tid); if (g) return [sc, g]; } return null; };
+    p.appendChild(el('div', { class: 'cards' }, pat.m.map((m) => { const f = m[2] && find(m[2]); return el('button', { class: 'card', disabled: f ? false : 'disabled', onclick: () => { if (f) { startTarget(f[1], f[0].id); } } }, [el('b', { text: L(m) }), el('span', { text: f ? L(f[0].name) : t('soon') })]); })));
+    p.appendChild(el('h4', { text: t('plan') }));
+    const rows = pat.m.filter((m) => m[2]).map((m) => { const pl = store.plan[m[2]] || { sites: '', dose: '' }; const upd = (k) => (e) => { pl[k] = e.target.value; store.plan[m[2]] = pl; save(); };
+      return el('tr', {}, [el('td', { text: L(m) }), el('td', {}, [el('input', { type: 'text', id: 'ps_' + m[2], value: pl.sites, inputmode: 'numeric', 'aria-label': t('p_sites'), oninput: upd('sites') })]), el('td', {}, [el('input', { type: 'text', id: 'pd_' + m[2], value: pl.dose, 'aria-label': t('p_dose'), oninput: upd('dose') })])]); });
+    if (rows.length) p.appendChild(el('div', { class: 'tw' }, [el('table', {}, [el('thead', {}, [el('tr', {}, [el('th', { text: t('p_muscle') }), el('th', { text: t('p_sites') }), el('th', { text: t('p_dose') })])]), el('tbody', {}, rows)])]));
+    p.appendChild(el('p', { class: 'mute small', text: t('p_note') }));
+  }
+  function guideQuiz(p) {
+    const Q = S.Q, tot = Object.values(store.quiz).reduce((a, q) => [a[0] + q.ok, a[1] + q.ok + q.ko], [0, 0]);
+    p.appendChild(el('div', { class: 'row' }, [el('button', { class: 'btn pri', text: t('q_start'), onclick: newQuestion }), el('button', { class: 'btn' + (S.qAll ? ' on' : ''), text: t('q_all'), onclick: () => { S.qAll = !S.qAll; renderPanel(); } }), el('span', { class: 'mute small', text: tot[1] ? `${tot[0]} / ${tot[1]} ${t('q_stats')}` : '' })]));
+    if (!Q || Q.pending) return;
+    p.appendChild(el('h3', { text: t('q_what') }));
+    p.appendChild(el('div', { class: 'qopts' }, Q.opts.map((id) => el('button', { class: 'btn' + (Q.answered ? (id === Q.id ? ' good' : id === Q.given ? ' bad' : '') : ''), text: N(id), onclick: () => answer(id) }))));
+    if (Q.answered) p.appendChild(el('p', { text: (Q.given === Q.id ? t('q_right') : t('q_wrong')) + ' : ' + N(Q.id) + '. ' + L(Q.view.txt) }));
+  }
+  function guideLessons(p) {
+    p.appendChild(el('div', { class: 'cards' }, D.LESSONS.map((ls) => el('button', { class: 'card', onclick: () => {
+      setScene(ls.sc, ls.view); if (ls.probe) { S.pose.probe = ls.probe; S.pose.freq = 15; meshDirty = true; }
+      S.patho = ls.patho || null; S.doppler = ls.doppler || null; if (ls.needle) { Object.assign(S.nd, ls.needle); lockNeedle(); S.nd.len = 26; }
+      S.lessonTxt = [L(ls.name), L(ls.txt)]; S.mode = 'explore'; csDirty = meshDirty = mapDirty = true; renderModes(); renderPanel();
+    } }, [el('b', { text: L(ls.name) }), el('span', { text: L(D.SCENES.find((s) => s.id === ls.sc).name) })]))));
+  }
+  function guideAtlas(p) {
+    p.appendChild(el('p', { text: t('a_intro') }));
+    const fi = el('input', { type: 'file', id: 'imp', accept: 'image/*', multiple: 'multiple', hidden: 'hidden', onchange: (e) => importFiles(e.target.files) });
+    p.appendChild(el('div', { class: 'row' }, [fi, el('button', { class: 'btn pri', text: t('a_import'), onclick: () => fi.click() }), el('span', { class: 'mute small', text: t('a_deid') })]));
+    p.appendChild(el('h4', { text: t('a_mine') + ' — ' + L(S.scene.name) }));
+    const grid = el('div', { class: 'imgs' }); p.appendChild(grid);
+    IDB.all().then((all) => { const mine = all.filter((x) => x.scene === S.scene.id); if (!mine.length) { grid.replaceWith(el('p', { class: 'mute', text: t('a_none') })); return; }
+      mine.forEach((x) => grid.appendChild(el('figure', {}, [el('img', { src: x.data, alt: x.cap, onclick: () => { $('bigimg').src = x.data; $('bigcap').textContent = x.cap; $('big').hidden = false; } }), el('figcaption', {}, [el('span', { text: x.cap }), el('button', { text: t('a_del'), onclick: () => IDB.del(x.id).then(renderPanel) })])]))); });
+    p.appendChild(el('h4', { text: t('a_links') }));
+    p.appendChild(el('div', { class: 'tagrow' }, D.REFS(D.REFQ[S.scene.id]).map((r) => el('a', { class: 'tag', href: r[1], target: '_blank', rel: 'noopener', text: r[0] + ' ↗' }))));
+  }
+  let sure = false;
+  function guideProgress(p) {
+    const rows = []; D.SCENES.forEach((sc) => sc.targets.forEach((g) => { const b = store.best[g.id]; rows.push(el('tr', {}, [el('td', { text: L(g.name) }), el('td', { class: 'num', text: b ? String(b.score) : t('pr_none') }), el('td', { class: 'num', text: b ? String(b.n) : '0' })])); }));
+    p.appendChild(el('div', { class: 'tw' }, [el('table', {}, [el('thead', {}, [el('tr', {}, [el('th', { text: t('target') }), el('th', { text: t('pr_best') }), el('th', { text: t('pr_n') })])]), el('tbody', {}, rows)])]));
+    const q = Object.keys(store.quiz); if (q.length) { p.appendChild(el('h4', { text: t('pr_quiz') })); p.appendChild(el('div', { class: 'tagrow' }, q.map((id) => el('span', { class: 'tag', text: `${N(id)} ${store.quiz[id].ok}/${store.quiz[id].ok + store.quiz[id].ko}` })))); }
+    p.appendChild(el('div', { class: 'row' }, [el('button', { class: 'btn', text: sure ? t('pr_sure') : t('pr_reset'), onclick: () => { if (!sure) { sure = true; renderPanel(); return; } sure = false; store.best = {}; store.quiz = {}; save(); renderPanel(); } })]));
+  }
+  const GUIDE = { explore: guideExplore, guided: guideGuided, tox: guideTox, quiz: guideQuiz, lessons: guideLessons, atlas: guideAtlas, progress: guideProgress };
+  const PANELS = { probe: panelProbe, image: panelImage, doppler: panelDoppler, needle: panelNeedle, scene: panelScene };
+  function renderPanel() {
+    const p = $('panel'); p.innerHTML = ''; live = null; for (const k in ctlRefs) delete ctlRefs[k];
+    if (S.tab === 'guide') GUIDE[S.mode](p); else PANELS[S.tab](p);
+    d3Dirty = true; if (scene3) update3D(); if (live) live();
+  }
+  function renderTabs() {
+    const n = $('tabs'); n.innerHTML = '';
+    ['guide', 'probe', 'image', 'doppler', 'needle', 'scene'].forEach((k) => n.appendChild(el('button', { class: S.tab === k ? 'on' : '', text: k === 'guide' ? t(S.mode) : t('t_' + k), onclick: () => { S.tab = k; renderTabs(); renderPanel(); } })));
+  }
+  function renderModes() {
+    const n = $('modes'); n.innerHTML = '';
+    ['explore', 'guided', 'tox', 'quiz', 'lessons', 'atlas', 'progress'].forEach((k) => n.appendChild(el('button', { class: S.mode === k ? 'on' : '', text: t(k), onclick: () => { S.mode = k; S.tab = 'guide'; if (k !== 'quiz') S.Q = null; if (k !== 'guided') { S.G.show = false; } if (k === 'explore') S.lessonTxt = null; sure = false; renderModes(); renderTabs(); renderPanel(); } })));
+  }
+  function renderTools() {
+    const n = $('ustools'); n.innerHTML = '';
+    const b = (k, on, fn) => n.appendChild(el('button', { class: 'chip' + (on ? ' on' : ''), text: t(k), onclick: () => { fn(); renderTools(); } }));
+    b('freeze', S.freeze, () => { S.freeze = !S.freeze; if (!S.freeze) usDirty = true; });
+    b('dist', S.tool === 'dist', () => { S.tool = S.tool === 'dist' ? null : 'dist'; S.meas = null; });
+    b('area', S.tool === 'area', () => { S.tool = S.tool === 'area' ? null : 'area'; S.meas = null; });
+    b('names', S.labels, () => { S.labels = !S.labels; store.labels = S.labels; save(); });
+    b('overlay', S.overlay, () => { S.overlay = !S.overlay; });
+    b('capture', false, capture);
+    n.appendChild(el('button', { class: 'chip', text: '⤢', 'aria-label': 'Agrandir', onclick: () => { $('stage').classList.toggle('maxus'); $('stage').classList.remove('max3d'); setTimeout(onResize, 30); } }));
+    $('b1f').textContent = S.oneFinger === 'probe' ? t('f_probe') : t('f_cam'); $('bcam').textContent = t('recenter'); $('bskin').textContent = t('skin_' + S.skin);
+  }
+  function renderStatic() {
+    const sel = $('scene'); sel.innerHTML = ''; D.SCENES.forEach((s) => sel.appendChild(el('option', { value: s.id, text: L(s.name) }))); sel.value = S.scene.id;
+    [...$('lang').children].forEach((b) => b.classList.toggle('on', b.dataset.v === S.lang));
+    $('sp_t').textContent = t('sp_t'); $('sp_p').textContent = t('sp_p'); $('sp_n').textContent = t('sp_n'); $('sp_ok').textContent = t('sp_ok'); $('bigx').textContent = t('a_close');
+    document.documentElement.lang = S.lang; renderModes(); renderTabs(); renderTools(); renderPanel(); drawMarker();
+  }
+  function drawMarker() {
+    const m = MARK[S.scene.id] || [40, 60];
+    $('marker').innerHTML = '<g fill="none" stroke="#8d9aad" stroke-width="5" stroke-linecap="round"><circle cx="40" cy="10" r="6" fill="#8d9aad" stroke="none"/><path d="M40 20V62M27 25H53M27 25L21 45L18 63M53 25L59 45L62 63M34 62H46M34 62L33 88L33 112M46 62L47 88L47 112"/></g><circle cx="' + m[0] + '" cy="' + m[1] + '" r="6" fill="#f0a43c"/>';
+    $('axes').textContent = '';
+  }
+
+  /* ───────── boucle ───────── */
+  function onResize() { resize3D(); sizeUS(); }
+  function loop(now) {
+    requestAnimationFrame(loop);
+    if (S.hl && now > S.hlUntil) { S.hl = null; update3D(); }
+    if (meshDirty) build3D();
+    if (csDirty) { cs = E.compile(S.scene, { patho: S.patho, press: S.pose.press, motion: S.motion, blobs: S.blobs }); csDirty = false; usDirty = true; }
+    if (usDirty && !S.freeze) {
+      const n = S.nd; E.render(cs, S.pose, { needle: n.len > 0 && n.entry ? n : null, steer: S.steer });
+      if (n.len <= 0) n.vis = null;
+      if (mapDirty || !mp) { mp = E.makeMap(E.PROBES[S.pose.probe], S.pose.depth, UW, UH); mapDirty = false; }
+      cents = E.centroids(mp, cs); usDirty = false; update3D(); hud(); if (live) live();
+      if (S.Q && S.Q.pending) finishQuestion();
+    }
+    if (mp) {
+      if (!S.freeze) { const hs = S.hl && cs.idIdx[S.hl] != null ? cs.idIdx[S.hl] : -1; E.blit(mp, img.data, { gain: S.gain, dr: S.dr, freq: S.pose.freq, tgc: S.tgc, overlay: S.overlay && !(S.mode === 'guided' && S.G.exam), hl: hs, doppler: S.doppler, roi: S.roi, dgain: S.dgain }, now / 1000); usX.putImageData(img, 0, 0); }
+      drawOverlay(now);
+    }
+    if (d3Dirty) { cam.apply(); renderer.render(scene3, camera); d3Dirty = false; }
+  }
+
+  /* ───────── démarrage ───────── */
+  function start() {
+    init3D(); bind3D(); bindUS();
+    $('scene').addEventListener('change', (e) => { S.G.target = null; S.Q = null; S.lessonTxt = null; setScene(e.target.value); });
+    $('lang').addEventListener('click', (e) => { const v = e.target.dataset.v; if (!v) return; S.lang = v; store.lang = v; save(); renderStatic(); hud(); });
+    $('b1f').addEventListener('click', () => { S.oneFinger = S.oneFinger === 'probe' ? 'cam' : 'probe'; renderTools(); });
+    $('bcam').addEventListener('click', () => cam.reset());
+    $('bskin').addEventListener('click', () => { S.skin = S.skin === 'semi' ? 'off' : S.skin === 'off' ? 'on' : 'semi'; applyLayers(); renderTools(); });
+    $('bmax3d').addEventListener('click', () => { $('stage').classList.toggle('max3d'); $('stage').classList.remove('maxus'); setTimeout(onResize, 30); });
+    $('sp_ok').addEventListener('click', () => { $('splash').hidden = true; store.seen = true; save(); });
+    $('bigx').addEventListener('click', () => { $('big').hidden = true; });
+    window.addEventListener('resize', onResize);
+    if (window.ResizeObserver) new ResizeObserver(onResize).observe($('stage'));
+    applyView(S.scene.views[0]); renderStatic(); setScene(S.scene.id); onResize();
+    if (!store.seen) $('splash').hidden = false;
+    requestAnimationFrame(loop);
+  }
+  window.PSS = { S, setScene, startTarget, D, tipInfo, targetHit, E, get cs() { return cs; } };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})();
+</script>
+</body></html>
