@@ -11886,7 +11886,7 @@ if(typeof module!=='undefined')module.exports=CONTENT;
   VHVol.prototype.at = function (x, y, z, o) { var n = this.n, fx = (x - this.o[0]) / this.h[0], fy = (y - this.o[1]) / this.h[1], fz = (z - this.o[2]) / this.h[2]; if (fx < 0 || fy < 0 || fz < 0 || fx >= n[0] - 1 || fy >= n[1] - 1 || fz >= n[2] - 1) { o[0] = o[1] = o[2] = 0; return false; }
     var i = fx | 0, j = fy | 0, k = fz | 0, a = fx - i, b = fy - j, c = fz - k, d = this.d, p = (k * n[1] + j) * n[0] + i, r = 0, g = 0, l = 0; for (var q = 0; q < 8; q++) { var w = (q & 1 ? a : 1 - a) * (q & 2 ? b : 1 - b) * (q & 4 ? c : 1 - c); if (w < 1e-3) continue; var t = d[p + (q & 1) + (q & 2 ? n[0] : 0) + (q & 4 ? n[0] * n[1] : 0)]; r += w * (t >> 11 << 3); g += w * ((t >> 5 & 63) << 2); l += w * ((t & 31) << 3); } o[0] = r; o[1] = g; o[2] = l; return true; };
   VHVol.prototype.inside = function (p) { var m = 1e9; for (var i = 0; i < 3; i++) m = Math.min(m, p[i] - this.o[i], this.o[i] + (this.n[i] - 1) * this.h[i] - p[i]); return m; };
-  function photo(vol, fr, S, m, px) {
+  function photo(vol, fr, S, m, px, opts) {
     var pb = S.pb, W = m.W, H = m.H, P = fr.P, u = fr.u, d = fr.d, c = [0, 0, 0], raw = S.top, nA = 48, top = new Float32Array(nA), a0 = -m.wide / 2, da = m.wide / (nA - 1), i;
     function first(a) { var run = 0; for (var v = -42; v < 45; v += .8) { vol.at(P[0] + a * u[0] + v * d[0], P[1] + a * u[1] + v * d[1], P[2] + a * u[2] + v * d[2], c); if (c[0] + c[1] > 95) { run += .8; if (run > 3.5) return v - run + .6; } else run = 0; } return NaN; }
     var mid = [], t; for (i = 0; i < nA; i++) { top[i] = first(a0 + i * da); if (!isNaN(top[i]) && abs(a0 + i * da) < 9) mid.push(top[i]); } mid.sort(function (a, b) { return a - b; }); var t0 = mid.length ? mid[mid.length >> 1] : 0, off = new Float32Array(nA);
@@ -11894,6 +11894,41 @@ if(typeof module!=='undefined')module.exports=CONTENT;
     for (var k = 0; k < 3; k++) for (i = 1; i < nA - 1; i++) off[i] = (off[i - 1] + 2 * off[i] + off[i + 1]) / 4;
     var out = { t0: t0, has: mid.length > 0 }; out.depth = function (a, b) { var q = (a - a0) / da, j = Math.max(0, Math.min(nA - 2, q | 0)), w = q - j, o = off[j] + (off[j + 1] - off[j]) * w, face = pb.cvx ? -(pb.R - sqrt(Math.max(0, pb.R * pb.R - a * a))) : 0, r = b - face; return raw ? b + raw + t0 : b + t0 + o * exp(-Math.max(0, r) / S.Lc); };
     for (var y = 0; y < H; y++) for (var x = 0; x < W; x++) { i = y * W + x; var O = i * 4; px[O + 3] = 255; if (m.idx[i] < 0) { px[O] = px[O + 1] = px[O + 2] = px[O + 3] = 0; continue; } var A = (x + .5 - m.x0) / m.sc, B = (y + .5) / m.sc, v = out.depth(A, B); vol.at(P[0] + A * u[0] + v * d[0], P[1] + A * u[1] + v * d[1], P[2] + A * u[2] + v * d[2], c); px[O] = Math.min(255, c[0] * 1.12 + 2); px[O + 1] = Math.min(255, c[1] * 1.1 + 2); px[O + 2] = Math.min(255, c[2] * 1.05 + 2); }
+    /* netteté adaptative (unsharp mask luminance) quand la coupe réelle est zoomée (hors champ élargi) */
+    var zoom = m.sc * Math.min(vol.h[0], vol.h[1]);
+    if ((!opts || opts.sharp !== false) && zoom > 1.8) {
+      var N = W * H, lum = new Float32Array(N), tmp = new Float32Array(N), bl = new Float32Array(N);
+      for (i = 0; i < N; i++) { var O2 = i * 4; if (m.idx[i] < 0 || px[O2 + 3] === 0) { lum[i] = -1; continue; } var lv = .299 * px[O2] + .587 * px[O2 + 1] + .114 * px[O2 + 2]; lum[i] = lv < 6 ? -1 : lv; }
+      var R = Math.max(1, Math.min(9, Math.round(zoom * .62)));
+      var box = function (srcA, dstA, st, n1, n2, s2, rad) {
+        for (var p2 = 0; p2 < n2; p2++) {
+          var s0 = 0, cnt = 0, base = p2 * s2;
+          for (var z = -rad; z <= rad; z++) if (z >= 0 && z < n1) { var vv = srcA[base + z * st]; if (vv >= 0) { s0 += vv; cnt++; } }
+          for (z = 0; z < n1; z++) {
+            dstA[base + z * st] = srcA[base + z * st] < 0 ? -1 : s0 / Math.max(1, cnt);
+            var ot = z - rad, inn = z + rad + 1;
+            if (ot >= 0 && srcA[base + ot * st] >= 0) { s0 -= srcA[base + ot * st]; cnt--; }
+            if (inn < n1 && srcA[base + inn * st] >= 0) { s0 += srcA[base + inn * st]; cnt++; }
+          }
+        }
+      };
+      box(lum, tmp, 1, W, H, W, R); box(tmp, bl, W, H, W, 1, R);
+      var gain = Math.min(1.85, .45 + (zoom - 1.8) * .22);
+      for (i = 0; i < N; i++) {
+        if (lum[i] < 6 || bl[i] < 0) continue;
+        var df = lum[i] - bl[i], ad = abs(df);
+        if (ad <= 1.5) continue;
+        df = (df > 0 ? ad - 1.5 : -(ad - 1.5)) * gain;
+        if (df > 48) df = 48; else if (df < -48) df = -48;
+        var rt = (lum[i] + df) / lum[i];
+        if (rt < .4) rt = .4; else if (rt > 1.85) rt = 1.85;
+        var O3 = i * 4;
+        px[O3] = Math.min(255, Math.max(0, px[O3] * rt));
+        px[O3 + 1] = Math.min(255, Math.max(0, px[O3 + 1] * rt));
+        px[O3 + 2] = Math.min(255, Math.max(0, px[O3 + 2] * rt));
+      }
+      out.sharpened = true; out.zoom = zoom;
+    }
     return out;
   }
 
@@ -25130,7 +25165,7 @@ var VHMETA={"shoulder":{"o":[-272.0,-190.0,1225.0],"n":[275,346,175],"h":[0.68,0
   ORD.forEach(function (id) { var el = $(id); el.innerHTML = '<canvas></canvas><canvas></canvas><div class="cap"></div><div class="warn"></div><div class="tb"></div><div class="hid" hidden></div>'; PN[id] = { el: el, cv: el.children[0], ov: el.children[1], cap: el.children[2], warn: el.children[3], tb: el.children[4], hid: el.children[5] }; });
   function shown(id) { return S.pan[id] && (!S.big || S.big === id || innerWidth >= 900); }
   function curOps() { var st = S.patho && !S.showNormal ? PATHO.sim(S.patho, S.grade).ops : []; if (S.tab === 'dyn' && S.dyn.id && DY) st = st.concat(DY.evalOps(S.dyn.id, S.dyn.mode, S.dyn.t)); return S.inj ? st.concat(S.inj.ops) : st; }
-  function mapFor(id, pb, D) { var p = PN[id], r = p.el.getBoundingClientRect(); if (r.width < 10) return null; var dpr = Math.min(window.devicePixelRatio || 1, 2), W = Math.min(id === 'pe' ? 620 : 520, Math.round(r.width * dpr)), H = Math.round(W * r.height / r.width), key = [W, H, pb === C.PROBES.wide ? 'w' : pb.W + '' + !!pb.cvx, D].join(); if (!p.map || p.map.key !== key) { p.map = C.usMap(pb, D, W, H); p.map.key = key; p.cv.width = W; p.cv.height = H; p.img = p.cv.getContext('2d').createImageData(W, H); } return p.map; }
+  function mapFor(id, pb, D) { var p = PN[id], r = p.el.getBoundingClientRect(); if (r.width < 10) return null; var dpr = Math.min(window.devicePixelRatio || 1, 2), W = Math.min(id === 'pe' || id === 'pv' ? 640 : 520, Math.round(r.width * dpr)), H = Math.round(W * r.height / r.width), key = [W, H, pb === C.PROBES.wide ? 'w' : pb.W + '' + !!pb.cvx, D].join(); if (!p.map || p.map.key !== key) { p.map = C.usMap(pb, D, W, H); p.map.key = key; p.cv.width = W; p.cv.height = H; p.img = p.cv.getContext('2d').createImageData(W, H); } return p.map; }
   function restFrame(f) { var A = S.anchor, m = sim.body.by['skin_' + S.view.l], any = C.ORDER[S.view.l].some(function (j) { return S.ang[j]; }); if (!any) return f; var F1 = basis(A.vi), R = function (x) { return [C.dot(x, F1[0]), C.dot(x, F1[1]), C.dot(x, F1[2])]; }, i = A.vi; return { P: C.add([m.v0[i], m.v0[i + 1], m.v0[i + 2]], R(C.sub(f.P, [m.v[i], m.v[i + 1], m.v[i + 2]])), 1), u: C.norm(R(f.u)), d: C.norm(R(f.d)), w: C.norm(R(f.w)) }; }
   function ndPts() { return S.nd && S.nd.len > 0 && SC ? KP.points(SC, S.nd) : null; }
   function render() {
@@ -25141,7 +25176,7 @@ var VHMETA={"shoulder":{"o":[-272.0,-190.0,1225.0],"n":[275,346,175],"h":[0.68,0
     var Sx = wide ? SW : SC, Lx = wide ? LW : LAB, px_ = wide ? C.PROBES.wide : pb, Dx = wide ? SW.WD : s.depth, E_ = wide ? simW : sim;
     if (shown('pa')) { var m = mapFor('pa', px_, Dx); if (m) { E_.anatomy(Sx, m, PN.pa.img.data); put('pa', Sx, Lx); if (planeTex && !wide) planeTex.needsUpdate = true; } }
     if (shown('pm')) { m = mapFor('pm', px_, Dx); if (m) { E_.mri(Sx, m, PN.pm.img.data, S.seq === 't1' ? 't1' : 'pd', ops); put('pm', Sx, Lx); } }
-    if (shown('pv')) { m = mapFor('pv', px_, Dx); if (m) { var fr0 = restFrame(f), vol = pickVol(fr0); PN.pv.warn.textContent = ''; if (vol && vol.d) { PH = C.photo(vol, fr0, Sx, m, PN.pv.img.data); put('pv', Sx, Lx); if (!PH.has) PN.pv.warn.textContent = t('Hors de la zone photographiée.', 'Outside the photographed area.'); } else { PN.pv.cv.getContext('2d').clearRect(0, 0, m.W, m.H); PN.pv.S = null; PN.pv.warn.textContent = vol ? t('Chargement des vraies coupes…', 'Loading real sections…') : (S.side === 'L' && S.view.l !== 't' ? t('Coupes réelles Visible Human disponibles côté droit pour les membres.', 'Visible Human real sections are right-side only for limbs.') : S.reg === 'hand' ? t('Pas de vraie coupe ici : dans le Visible Human, les doigts sont fléchis et ne correspondent pas au modèle.', 'No real section here: the fingers are flexed in the Visible Human and do not match the model.') : t('Pas de vraie coupe pour cette zone.', 'No real section for this area.')); } } }
+    if (shown('pv')) { m = mapFor('pv', px_, Dx); if (m) { var fr0 = restFrame(f), vol = pickVol(fr0); PN.pv.warn.textContent = ''; if (vol && vol.d) { PH = C.photo(vol, fr0, Sx, m, PN.pv.img.data, { sharp: coarse <= 1.1 }); put('pv', Sx, Lx); if (!PH.has) PN.pv.warn.textContent = t('Hors de la zone photographiée.', 'Outside the photographed area.'); } else { PN.pv.cv.getContext('2d').clearRect(0, 0, m.W, m.H); PN.pv.S = null; PN.pv.warn.textContent = vol ? t('Chargement des vraies coupes…', 'Loading real sections…') : (S.side === 'L' && S.view.l !== 't' ? t('Coupes réelles Visible Human disponibles côté droit pour les membres.', 'Visible Human real sections are right-side only for limbs.') : S.reg === 'hand' ? t('Pas de vraie coupe ici : dans le Visible Human, les doigts sont fléchis et ne correspondent pas au modèle.', 'No real section here: the fingers are flexed in the Visible Human and do not match the model.') : t('Pas de vraie coupe pour cette zone.', 'No real section for this area.')); } } }
     if (shown('pb')) { var f2 = C.frame(S.anchor.P, S.anchor.n, S.anchor.u, S.rot + 90, 0, 0), S2 = sim2.section(f2, s, S.view.l, ops, { coarse: Math.max(1.25, coarse) }), N2 = N ? N.map(function (q) { return [q[2], q[1], -q[0]]; }) : null, E2 = sim2.echo(S2, { needle: N2 }); m = mapFor('pb', pb, s.depth); if (m) { C.usPaint(E2, m, PN.pb.img.data, { doppler: S.dop, pulse: .6 }); put('pb', S2, C.labels(S2, s.depth)); } }
     if (S.cut && planeTex && (!shown('pa') || wide)) { tmpC = tmpC || document.createElement('canvas'); var mt = MAP || C.usMap(pb, s.depth, 360, Math.round(360 * s.depth / (pb.cvx ? 100 : pb.W))); tmpC.width = mt.W; tmpC.height = mt.H; var gi = tmpC.getContext('2d').createImageData(mt.W, mt.H); sim.anatomy(SC, mt, gi.data); tmpC.getContext('2d').putImageData(gi, 0, 0); planeTex.image = tmpC; planeTex.map3 = mt; planeTex.needsUpdate = true; } else if (planeTex) { planeTex.image = PN.pa.cv; planeTex.map3 = PN.pa.map; }
     overlay(); info(); need3 = true; if (S.proc) feed();
